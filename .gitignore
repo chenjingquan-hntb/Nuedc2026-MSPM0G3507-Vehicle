@@ -1,4 +1,13 @@
 # ============================================
+# Project Scope: only track Enpty/ folder
+# ============================================
+# Ignore everything at workspace root
+/*
+# Whitelist: only the CCS project folder and .gitignore
+!/Enpty/
+!/.gitignore
+
+# ============================================
 # CCS / TI Embedded Project .gitignore
 # ============================================
 
