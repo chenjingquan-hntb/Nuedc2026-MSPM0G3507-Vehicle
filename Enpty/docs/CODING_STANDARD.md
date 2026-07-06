@@ -496,7 +496,7 @@ Test_Case_t g_motor_tests[] = {
 
 | 类型 | 格式 | 示例 |
 |------|------|------|
-| 功能开发 | `feat/<scope>-<描述>` | `feat/bsp-spi-init`, `feat/module-motor-pid` |
+| 功能开发 | `feat/<scope>-<描述>` | `feat/bsp-spi-init`, `feat/module-motor-pid`, `feat/system-tick` |
 | 修复 | `fix/<scope>-<描述>` | `fix/module-imu-drift` |
 | 文档 | `docs/<描述>` | `docs/coding-standard` |
 
