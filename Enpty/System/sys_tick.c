@@ -60,11 +60,16 @@ int AppTick_Init(void)
 {
     G_app_tick_ms = 0;
 
-    /* 使能 NVIC — SysConfig 的 DL_TimerG_enableInterrupt 只配置了
-       外设级中断掩码，NVIC 需要单独使能 */
+    /*
+     * NVIC 使能顺序（不可调换）：
+     * 1. 清除残留 pending 位 — MSPM0 上电或外设配置期间可能产生
+     *    虚假中断标志，不先清除会导致使能后立即触发一次误中断
+     * 2. 使能 NVIC — SysConfig 的 DL_TimerG_enableInterrupt 只
+     *    配置了外设级中断掩码，NVIC 级需要单独使能
+     * 3. 启动计数 — 在 NVIC 就绪后才启动，确保第一个 tick 不会被丢失
+     */
+    NVIC_ClearPendingIRQ(SYS1MS_INST_INT_IRQN);
     NVIC_EnableIRQ(SYS1MS_INST_INT_IRQN);
-
-    /* 启动 TIMG12 计数器 (SysConfig 已配置但未启动) */
     DL_TimerG_startCounter(SYS1MS_INST);
 
     return 0;
