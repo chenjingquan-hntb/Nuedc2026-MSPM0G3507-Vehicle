@@ -1,0 +1,55 @@
+# ============================================
+# CCS / TI Embedded Project .gitignore
+# ============================================
+
+# --- Build outputs ---
+Debug/
+Release/
+*.out
+*.map
+*.hex
+*.bin
+*.elf
+*_linkInfo.xml
+
+# --- CCS metadata (user-specific) ---
+.metadata/
+.settings/org.eclipse.core.resources.prefs
+.settings/org.eclipse.cdt.codan.core.prefs
+
+# --- SysConfig generated files (generated from .syscfg) ---
+**/ti_msp_dl_config.c
+**/ti_msp_dl_config.h
+**/ti_msp_dl_config.d
+
+# --- Compiler artifacts ---
+*.o
+*.d
+*.obj
+*.dep
+
+# --- Linker generated ---
+**/device_linker.cmd
+**/device.cmd.genlibs
+**/device.opt
+**/ccsObjs.opt
+**/sources.mk
+**/objects.mk
+**/subdir_rules.mk
+**/subdir_vars.mk
+**/makefile
+
+# --- IDE / Editor ---
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
+
+# --- Claude Code ---
+.claude/settings.local.json
+
+# --- OS ---
+Desktop.ini
