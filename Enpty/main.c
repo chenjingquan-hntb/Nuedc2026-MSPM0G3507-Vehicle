@@ -32,27 +32,54 @@
 
 #include "ti_msp_dl_config.h"
 #include "System/sys_tick.h"
+#include "Config/config_errors.h"
+#include "App/app_scheduler.h"
 
 int main(void)
 {
-    SYSCFG_DL_init();  // GPIO + 时钟 + TIMG12 外设初始化（不启动计数）
+    SYSCFG_DL_init();
+    AppTick_Init();
 
-    AppTick_Init();    // 启动 1ms 时基 (TTA 时间基础)
+    int ret = AppScheduler_Init();
+    if (ret != 0) {
+        /* 调度器初始化失败 → 死循环 + 硬件断点 */
+        while (1) {
+            __BKPT(0);
+        }
+    }
 
     /*
-     * LED 功能验证：使用非阻塞 tick 实现 1s 间隔闪烁
+     * ---- 注册所有软件级周期任务（后续模块在此注册）----
      *
-     * LED1 (PB22) 在 PWM 初始化中被 clearPins + enableOutput，
-     * DL_GPIO_togglePins 每次调用翻转引脚电平：
-     *   周期: toggle → 1s → toggle → 1s → toggle
-     *   LED 亮/灭各 1s，完整闪烁周期 2s
+     * 推荐 offset 约定:
+     *   offset=0  period=1ms   → 高速控制环 (PID/编码器)
+     *   offset=1  period=2ms   → 传感器轮询 (IMU)
+     *   offset=0  period=10ms  → 状态机推进
+     *   offset=0  period=50ms  → 串口协议处理
+     *
+     *  注册示例:
+     *  AppScheduler_RegisterTask("FSM_Step",  Fsm_Run,       10, 0, 200);
+     *  AppScheduler_RegisterTask("IMU_Read",  Imu_Update,     2, 1, 100);
      */
-    uint32_t led_timer = AppTick_Get();
+
     while (1) {
-        if (AppTick_CheckElapsed(led_timer, 1000)) {
-            led_timer = AppTick_Get();
-            DL_GPIO_togglePins(LED1_PORT, LED1_PIN_22_PIN);
+        ret = AppScheduler_Run();
+
+        if (ret == ERR_FAULT) {
+            /*
+             * 某任务连续失败达到阈值 → 应用层决定策略:
+             *   - 非关键任务: 禁用它，继续运行
+             *   - 关键任务:   进入安全模式
+             */
+            const char *fault_name;
+            int         fault_err;
+            if (AppScheduler_GetFaultInfo(&fault_name, &fault_err, NULL)
+                == ERR_OK) {
+                /* Debug_Log 就绪后在此打印故障信息 */
+                (void)fault_name;
+                (void)fault_err;
+            }
         }
-        /* 后续非阻塞任务在此插入，由 TTA 调度器驱动 */
+        /* ERR_OVERRUN: 某任务超时导致丢 tick — 记录即可，不阻断运行 */
     }
 }
