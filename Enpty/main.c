@@ -31,30 +31,28 @@
  */
 
 #include "ti_msp_dl_config.h"
-
-void delay_ms(unsigned int ms)
-{
-    unsigned int i, j;
-    // 下面的嵌套循环的次数是根据主控频率和编译器生成的指令周期大致计算出来的，
-    // 需要通过实际测试调整来达到所需的延时。
-    for (i = 0; i < ms; i++)
-    {
-        for (j = 0; j < 8000; j++)
-        {
-            // 仅执行一个足够简单以致于可以预测其执行时间的操作
-            __asm__("nop"); // "nop" 代表“无操作”，在大多数架构中，这会消耗一个或几个时钟周期
-        }
-    }
-}
+#include "System/sys_tick.h"
 
 int main(void)
 {
-    SYSCFG_DL_init();
-    while (1)
-    {
-        DL_GPIO_clearPins(LED1_PORT,LED1_PIN_22_PIN);//输出低电平
-        delay_ms(1000);//延时大概1S
-        DL_GPIO_setPins(LED1_PORT,LED1_PIN_22_PIN);  //输出高电平
-        delay_ms(1000);//延时大概1S
+    SYSCFG_DL_init();  // GPIO + 时钟 + TIMG12 外设初始化（不启动计数）
+
+    AppTick_Init();    // 启动 1ms 时基 (TTA 时间基础)
+
+    /*
+     * LED 功能验证：使用非阻塞 tick 实现 1s 间隔闪烁
+     *
+     * LED1 (PB22) 在 PWM 初始化中被 clearPins + enableOutput，
+     * DL_GPIO_togglePins 每次调用翻转引脚电平：
+     *   周期: toggle → 1s → toggle → 1s → toggle
+     *   LED 亮/灭各 1s，完整闪烁周期 2s
+     */
+    uint32_t led_timer = AppTick_Get();
+    while (1) {
+        if (AppTick_CheckElapsed(led_timer, 1000)) {
+            led_timer = AppTick_Get();
+            DL_GPIO_togglePins(LED1_PORT, LED1_PIN_22_PIN);
+        }
+        /* 后续非阻塞任务在此插入，由 TTA 调度器驱动 */
     }
 }
