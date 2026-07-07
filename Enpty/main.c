@@ -34,11 +34,24 @@
 #include "System/sys_tick.h"
 #include "Config/config_errors.h"
 #include "App/app_scheduler.h"
+#include "BSP/bsp_spi.h"
+#include "Module/imu.h"
 
-/* ---- 验证任务: LED Heartbeat (500ms 翻转) ---- */
-static int verify_heartbeat(void)
+/* ---- 板级全局传感器数据 ---- */
+static Imu_Vec3_t g_imu_accel;
+static Imu_Vec3_t g_imu_gyro;
+
+/* ---- IMU 周期读取任务: 每 2ms 执行 ---- */
+static int imu_read_task(void)
 {
-    DL_GPIO_togglePins(LED1_PORT, LED1_PIN_22_PIN);
+    int ret;
+
+    ret = Imu_ReadAccel(&g_imu_accel);
+    if (ret != ERR_OK) return ret;
+
+    ret = Imu_ReadGyro(&g_imu_gyro);
+    if (ret != ERR_OK) return ret;
+
     return ERR_OK;
 }
 
@@ -47,8 +60,27 @@ int main(void)
     SYSCFG_DL_init();
     AppTick_Init();
 
-    int ret = AppScheduler_Init();
-    if (ret != 0) {
+    /* ---- BSP 层初始化 ---- */
+    int ret = BSP_SPI_Init();
+    if (ret != ERR_OK) {
+        while (1) { __BKPT(0); }
+    }
+
+    /* ---- Module 层初始化 ---- */
+    ret = Imu_Init();
+    if (ret != ERR_OK) {
+        while (1) { __BKPT(0); }
+    }
+
+    /* ---- Module 层自检 ---- */
+    ret = Imu_SelfTest();
+    if (ret != ERR_OK) {
+        /* IMU 自检失败 → 降级运行: 非关键模块故障不阻断系统 */
+        (void)ret;
+    }
+
+    ret = AppScheduler_Init();
+    if (ret != ERR_OK) {
         while (1) {
             __BKPT(0);
         }
@@ -62,14 +94,10 @@ int main(void)
      *   offset=1  period=2ms   → 传感器轮询 (IMU)
      *   offset=0  period=10ms  → 状态机推进
      *   offset=0  period=50ms  → 串口协议处理
-     *
-     * 注册示例:
-     *   AppScheduler_RegisterTask("FSM_Step",  Fsm_Run,       10, 0, 200);
-     *   AppScheduler_RegisterTask("IMU_Read",  Imu_Update,     2, 1, 100);
      */
 
-    /* 验证任务: 确认调度器正常分发 */
-    AppScheduler_RegisterTask("Verify_HB", verify_heartbeat, 500, 0, 0);
+    /* IMU 传感器轮询: 每 2ms, offset=1ms (错开 1ms tick) */
+    AppScheduler_RegisterTask("IMU_Read", imu_read_task, 2, 1, 150);
 
     while (1) {
         ret = AppScheduler_Run();
