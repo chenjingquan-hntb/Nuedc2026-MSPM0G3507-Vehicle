@@ -35,6 +35,13 @@
 #include "Config/config_errors.h"
 #include "App/app_scheduler.h"
 
+/* ---- 验证任务: LED Heartbeat (500ms 翻转) ---- */
+static int verify_heartbeat(void)
+{
+    DL_GPIO_togglePins(LED1_PORT, LED1_PIN_22_PIN);
+    return ERR_OK;
+}
+
 int main(void)
 {
     SYSCFG_DL_init();
@@ -42,33 +49,42 @@ int main(void)
 
     int ret = AppScheduler_Init();
     if (ret != 0) {
-        /* 调度器初始化失败 → 死循环 + 硬件断点 */
         while (1) {
             __BKPT(0);
         }
     }
 
     /*
-     * ---- 注册所有软件级周期任务（后续模块在此注册）----
+     * ---- 注册周期性任务 ----
      *
-     * 推荐 offset 约定:
+     * 时间槽约定:
      *   offset=0  period=1ms   → 高速控制环 (PID/编码器)
      *   offset=1  period=2ms   → 传感器轮询 (IMU)
      *   offset=0  period=10ms  → 状态机推进
      *   offset=0  period=50ms  → 串口协议处理
      *
-     *  注册示例:
-     *  AppScheduler_RegisterTask("FSM_Step",  Fsm_Run,       10, 0, 200);
-     *  AppScheduler_RegisterTask("IMU_Read",  Imu_Update,     2, 1, 100);
+     * 注册示例:
+     *   AppScheduler_RegisterTask("FSM_Step",  Fsm_Run,       10, 0, 200);
+     *   AppScheduler_RegisterTask("IMU_Read",  Imu_Update,     2, 1, 100);
      */
+
+    /* 验证任务: 确认调度器正常分发 */
+    AppScheduler_RegisterTask("Verify_HB", verify_heartbeat, 500, 0, 0);
 
     while (1) {
         ret = AppScheduler_Run();
 
+        if (ret == ERR_OVERRUN) {
+            /*
+             * tick 丢失: 某任务执行时间超过 1ms 导致节拍错过。
+             * 记录即可，不阻断运行。
+             */
+        }
+
         if (ret == ERR_FAULT) {
             /*
-             * 某任务连续失败达到阈值 → 应用层决定策略:
-             *   - 非关键任务: 禁用它，继续运行
+             * 某任务连续失败达到阈值 (3 次) → 应用层决定策略:
+             *   - 非关键任务: 禁用它 (AppScheduler_DisableTask)，继续运行
              *   - 关键任务:   进入安全模式
              */
             const char *fault_name;
@@ -80,6 +96,5 @@ int main(void)
                 (void)fault_err;
             }
         }
-        /* ERR_OVERRUN: 某任务超时导致丢 tick — 记录即可，不阻断运行 */
     }
 }
