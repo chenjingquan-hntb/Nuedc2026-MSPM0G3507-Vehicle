@@ -35,13 +35,15 @@
 #include "Config/config_errors.h"
 #include "App/app_scheduler.h"
 #include "BSP/bsp_spi.h"
+#include "BSP/bsp_uart.h"
 #include "Module/imu.h"
+#include "System/sys_debug.h"
 
-/* ---- 板级全局传感器数据 ---- */
+/* ---- IMU 传感器缓存 (由 imu_read_task 写入, imu_debug_task 读取) ---- */
 static Imu_Vec3_t g_imu_accel;
 static Imu_Vec3_t g_imu_gyro;
 
-/* ---- IMU 周期读取任务: 每 2ms 执行 ---- */
+/* ---- IMU 周期读取任务: 每 2ms ---- */
 static int imu_read_task(void)
 {
     int ret;
@@ -55,36 +57,60 @@ static int imu_read_task(void)
     return ERR_OK;
 }
 
+/*
+ * ERR_OVERRUN 频率限制: 每 1000 次打印一次 (约 1Hz @ 1ms tick)
+ * Debug_Log 阻塞 UART ~2ms，若每次 overrun 都打印会形成反馈回路
+ */
+#define OVERRUN_LOG_INTERVAL  1000
+
+/* ---- IMU 数据上报任务: 每 50ms, CSV 格式 ---- */
+static int imu_debug_task(void)
+{
+    return Debug_Printf("%.2f,%.2f,%.2f,%.2f,%.2f,%.2f",
+                        g_imu_accel.x, g_imu_accel.y, g_imu_accel.z,
+                        g_imu_gyro.x,  g_imu_gyro.y,  g_imu_gyro.z);
+}
+
 int main(void)
 {
     SYSCFG_DL_init();
     AppTick_Init();
 
-    /* ---- BSP 层初始化 ---- */
     int ret = BSP_SPI_Init();
     if (ret != ERR_OK) {
         while (1) { __BKPT(0); }
     }
 
-    /* ---- Module 层初始化 ---- */
-    ret = Imu_Init();
+    ret = BSP_UART_Init();
     if (ret != ERR_OK) {
         while (1) { __BKPT(0); }
     }
 
-    /* ---- Module 层自检 ---- */
+    Debug_Init();
+
+    ret = Imu_Init();
+    if (ret != ERR_OK) {
+        Debug_Log(LOG_FATAL, "IMU", "Init failed, err=%d", ret);
+        while (1) { __BKPT(0); }
+    }
+    Debug_Log(LOG_INFO, "IMU", "BMI088 initialized OK");
+
     ret = Imu_SelfTest();
     if (ret != ERR_OK) {
-        /* IMU 自检失败 → 降级运行: 非关键模块故障不阻断系统 */
-        (void)ret;
+        Debug_Log(LOG_WARN, "IMU", "SelfTest failed, err=%d — degraded", ret);
+    } else {
+        Debug_Log(LOG_INFO, "IMU", "SelfTest passed");
     }
 
     ret = AppScheduler_Init();
     if (ret != ERR_OK) {
+        Debug_Log(LOG_FATAL, "SCHED", "Init failed, err=%d", ret);
         while (1) {
             __BKPT(0);
         }
     }
+
+    Debug_Log(LOG_INFO, "SYS", "Scheduler started, entering main loop");
 
     /*
      * ---- 注册周期性任务 ----
@@ -93,35 +119,45 @@ int main(void)
      *   offset=0  period=1ms   → 高速控制环 (PID/编码器)
      *   offset=1  period=2ms   → 传感器轮询 (IMU)
      *   offset=0  period=10ms  → 状态机推进
-     *   offset=0  period=50ms  → 串口协议处理
+     *   offset=0  period=50ms  → IMU 数据上报 (JustFloat, 20Hz)
      */
 
-    /* IMU 传感器轮询: 每 2ms, offset=1ms (错开 1ms tick) */
-    AppScheduler_RegisterTask("IMU_Read", imu_read_task, 2, 1, 150);
+    ret = AppScheduler_RegisterTask("IMU_Read", imu_read_task, 2, 1, 150);
+    if (ret != ERR_OK) {
+        Debug_Log(LOG_ERROR, "SCHED", "Register IMU_Read failed, err=%d", ret);
+    }
+
+    ret = AppScheduler_RegisterTask("IMU_Debug", imu_debug_task, 50, 0, 1000);
+    if (ret != ERR_OK) {
+        Debug_Log(LOG_ERROR, "SCHED", "Register IMU_Debug failed, err=%d", ret);
+    }
+
+    static uint32_t s_overrun_silent = 0;
 
     while (1) {
         ret = AppScheduler_Run();
 
         if (ret == ERR_OVERRUN) {
-            /*
-             * tick 丢失: 某任务执行时间超过 1ms 导致节拍错过。
-             * 记录即可，不阻断运行。
-             */
+            s_overrun_silent++;
+            if (s_overrun_silent >= OVERRUN_LOG_INTERVAL) {
+                uint32_t total;
+                uint32_t missed;
+                AppScheduler_GetStats(&total, &missed, NULL);
+                Debug_Log(LOG_WARN, "SCHED",
+                          "Tick overrun: %lu total, %lu missed",
+                          total, missed);
+                s_overrun_silent = 0;
+            }
         }
 
         if (ret == ERR_FAULT) {
-            /*
-             * 某任务连续失败达到阈值 (3 次) → 应用层决定策略:
-             *   - 非关键任务: 禁用它 (AppScheduler_DisableTask)，继续运行
-             *   - 关键任务:   进入安全模式
-             */
             const char *fault_name;
             int         fault_err;
             if (AppScheduler_GetFaultInfo(&fault_name, &fault_err, NULL)
                 == ERR_OK) {
-                /* Debug_Log 就绪后在此打印故障信息 */
-                (void)fault_name;
-                (void)fault_err;
+                Debug_Log(LOG_ERROR, "SCHED",
+                          "Task '%s' failed consecutively, err=%d",
+                          fault_name, fault_err);
             }
         }
     }

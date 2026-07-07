@@ -195,13 +195,17 @@ int Imu_Init(void)
     BSP_SPI_CS_Accel_Disable();
     BSP_SPI_CS_Gyro_Disable();
 
-    /* 触发加速度计 I2C→SPI 模式切换: 执行一次 dummy SPI 读 */
+    /*
+     * 加速度计 I2C→SPI 模式切换:
+     * BMI088 加速度计上电默认 I2C 模式, 必须通过 CSB1 上升沿触发切换。
+     * 严格按照手册: CS low → 发 cmd → 读 1 个 dummy → CS high (上升沿触发切换)
+     * 多余的 SPI 字节在 I2C 模式下可能被误解析为 I2C 写入, 破坏内部状态。
+     */
     BSP_SPI_CS_Accel_Enable();
     BSP_SPI_Transfer(0x80 | ACC_REG_CHIP_ID, NULL);
     BSP_SPI_Transfer(0xFF, NULL);
-    BSP_SPI_Transfer(0xFF, NULL);
     BSP_SPI_CS_Accel_Disable();
-    BSP_Delay_cycles(WRITE_DELAY_CYCLES);
+    BSP_Delay_cycles(80000);  /* 1ms 稳定等待, 确保模式切换完成 */
 
     /* 验证 CHIP_ID */
     ret = accel_read_reg(ACC_REG_CHIP_ID, &id);
@@ -212,9 +216,10 @@ int Imu_Init(void)
     if (ret != ERR_OK) return ret;
     if (id != GYRO_CHIP_ID_EXPECTED) return ERR_NACK;
 
-    /* 加速度计上电 */
+    /* 加速度计上电 — PWR_CONF 和 PWR_CTRL 之间需要 10us 模式切换间隙 */
     ret = accel_write_reg(ACC_REG_PWR_CONF, ACC_PWR_ACTIVE);
     if (ret != ERR_OK) return ret;
+    BSP_Delay_cycles(800);  /* 10us @ 80MHz */
 
     ret = accel_write_reg(ACC_REG_PWR_CTRL, ACC_PWR_ON);
     if (ret != ERR_OK) return ret;
