@@ -44,6 +44,7 @@
 /* ---- IMU 传感器缓存 (由 imu_read_task 写入, imu_debug_task 读取) ---- */
 static Imu_Vec3_t G_imu_accel;
 static Imu_Vec3_t G_imu_gyro;
+static float G_imu_temperature_c;
 
 /**
  * @brief   读取一帧 IMU 并推进姿态解算
@@ -67,6 +68,7 @@ static int imu_read_task(void)
     attitude_sample.gyro_dps.x = G_imu_gyro.x;
     attitude_sample.gyro_dps.y = G_imu_gyro.y;
     attitude_sample.gyro_dps.z = G_imu_gyro.z;
+    attitude_sample.temperature_c = G_imu_temperature_c;
     attitude_sample.dt_s = (float)ATTITUDE_UPDATE_PERIOD_MS / 1000.0f;
 
     ret = Attitude_Update(&attitude_sample);
@@ -93,6 +95,16 @@ static int imu_debug_task(void)
                         G_imu_gyro.x,  G_imu_gyro.y,  G_imu_gyro.z);
 }
 
+/**
+ * @brief   刷新 BMI088 内置温度缓存
+ * @retval  ERR_OK: 成功
+ * @retval  其他: SPI 读取错误
+ */
+static int imu_temperature_task(void)
+{
+    return Imu_ReadTemp(&G_imu_temperature_c);
+}
+
 /** @brief 初始化通信、IMU 和姿态解算模块。 */
 static int initialize_sensor_stack(void)
 {
@@ -114,6 +126,8 @@ static int initialize_sensor_stack(void)
     } else {
         (void)Debug_Log(LOG_INFO, "IMU", "SelfTest passed");
     }
+    ret = Imu_ReadTemp(&G_imu_temperature_c);
+    if (ret != ERR_OK) return ret;
     ret = Attitude_Init();
     if (ret != ERR_OK) return ret;
     ret = Attitude_SelfTest();
@@ -141,6 +155,12 @@ static int initialize_scheduler(void)
     ret = AppScheduler_RegisterTask("IMU_Debug", imu_debug_task, 50, 0, 1000);
     if (ret != ERR_OK) {
         (void)Debug_Log(LOG_ERROR, "SCHED", "Register IMU_Debug failed, err=%d", ret);
+        return ret;
+    }
+    ret = AppScheduler_RegisterTask("IMU_Temp", imu_temperature_task,
+                                    ATTITUDE_TEMPERATURE_PERIOD_MS, 2, 150);
+    if (ret != ERR_OK) {
+        (void)Debug_Log(LOG_ERROR, "SCHED", "Register IMU_Temp failed, err=%d", ret);
         return ret;
     }
     return ERR_OK;

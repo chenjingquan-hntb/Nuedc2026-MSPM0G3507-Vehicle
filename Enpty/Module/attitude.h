@@ -33,6 +33,7 @@ typedef struct {
 typedef struct {
     Attitude_Vector_t accel_mg;
     Attitude_Vector_t gyro_dps;
+    float temperature_c;
     float dt_s;
 } Attitude_Sample_t;
 
@@ -55,7 +56,12 @@ typedef struct {
 typedef struct {
     bool ready;
     bool stationary;
+    bool temperature_compensation_ready;
     float calibration_progress;
+    float temperature_c;
+    float temperature_span_c;
+    Attitude_Vector_t gyro_temperature_slope_dps_per_c;
+    uint32_t temperature_observation_count;
     uint32_t accel_reject_count;
 } Attitude_Status_t;
 
@@ -89,7 +95,7 @@ int Attitude_Reset(void);
 
 /**
  * @brief   输入一帧六轴数据并推进姿态状态
- * @param   sample: 加速度 mg、角速度 deg/s 和实际采样周期 s
+ * @param   sample: 加速度 mg、角速度 deg/s、温度 C 和实际采样周期 s
  * @retval  ERR_OK: 更新成功或正在校准
  * @retval  ERR_PARAM: sample 为 NULL 或包含非有限数
  * @retval  ERR_RANGE: 输入或采样周期超出可处理范围
