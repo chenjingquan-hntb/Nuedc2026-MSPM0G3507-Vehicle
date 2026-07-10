@@ -1,0 +1,393 @@
+#!/usr/bin/env python3
+"""BMI088 data audit and executable reference for the firmware attitude filter."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import random
+import statistics
+from pathlib import Path
+from typing import Iterable
+
+
+GRAVITY_MG = 1000.0
+ACCEL_FULL_WEIGHT_MG = 50.0
+ACCEL_REJECT_MG = 200.0
+CALIBRATION_TIME_S = 5.0
+CALIBRATION_GYRO_MAX_DPS = 30.0
+ACCEL_TRUST_MIN = 0.8
+MOTION_TIME_CONSTANT_S = 0.05
+STATIONARY_GYRO_DPS = 1.2
+STATIONARY_ENTER_S = 0.5
+STATIONARY_EXIT_S = 0.5
+STATIONARY_EXIT_LEVEL = 0.2
+BIAS_TIME_CONSTANT_S = 20.0
+GRAVITY_GAIN = 2.5
+
+
+def vector_norm(vector: Iterable[float]) -> float:
+    return math.sqrt(sum(value * value for value in vector))
+
+
+def normalize_quaternion(quaternion: list[float]) -> list[float]:
+    norm = vector_norm(quaternion)
+    if norm < 1.0e-9:
+        raise ValueError("zero quaternion")
+    return [value / norm for value in quaternion]
+
+
+def integrate_quaternion(
+    quaternion: list[float], omega_rad_s: list[float], dt_s: float
+) -> list[float]:
+    w, x, y, z = quaternion
+    gx, gy, gz = omega_rad_s
+    derivative = [
+        -0.5 * ((x * gx) + (y * gy) + (z * gz)),
+        0.5 * ((w * gx) + (y * gz) - (z * gy)),
+        0.5 * ((w * gy) - (x * gz) + (z * gx)),
+        0.5 * ((w * gz) + (x * gy) - (y * gx)),
+    ]
+    return normalize_quaternion(
+        [value + (delta * dt_s) for value, delta in zip(quaternion, derivative)]
+    )
+
+
+def gravity_in_body(quaternion: list[float]) -> list[float]:
+    w, x, y, z = quaternion
+    return [
+        2.0 * ((x * z) - (w * y)) * GRAVITY_MG,
+        2.0 * ((w * x) + (y * z)) * GRAVITY_MG,
+        ((w * w) - (x * x) - (y * y) + (z * z)) * GRAVITY_MG,
+    ]
+
+
+def wrap_degrees(angle_deg: float) -> float:
+    return ((angle_deg + 180.0) % 360.0) - 180.0
+
+
+class AttitudeReference:
+    """Equation-equivalent, readable reference for Module/attitude.c."""
+
+    def __init__(self) -> None:
+        self.q = [1.0, 0.0, 0.0, 0.0]
+        self.bias = [0.0, 0.0, 0.0]
+        self.motion = [0.0, 0.0, 0.0]
+        self.pending_rotation = [0.0, 0.0, 0.0]
+        self.accel_sum = [0.0, 0.0, 0.0]
+        self.gyro_sum = [0.0, 0.0, 0.0]
+        self.calibration_elapsed_s = 0.0
+        self.calibration_samples = 0
+        self.stationary_confidence = 0.0
+        self.ready = False
+        self.stationary = False
+        self.accel_reject_count = 0
+
+    @staticmethod
+    def accel_weight(accel_mg: list[float]) -> tuple[float, float]:
+        accel_norm = vector_norm(accel_mg)
+        deviation_mg = abs(accel_norm - GRAVITY_MG)
+        if deviation_mg <= ACCEL_FULL_WEIGHT_MG:
+            return accel_norm, 1.0
+        if deviation_mg >= ACCEL_REJECT_MG:
+            return accel_norm, 0.0
+        weight = (ACCEL_REJECT_MG - deviation_mg) / (
+            ACCEL_REJECT_MG - ACCEL_FULL_WEIGHT_MG
+        )
+        return accel_norm, weight
+
+    def align_from_accel(self, accel_mg: list[float]) -> None:
+        roll = math.atan2(accel_mg[1], accel_mg[2])
+        horizontal = math.hypot(accel_mg[1], accel_mg[2])
+        pitch = math.atan2(-accel_mg[0], horizontal)
+        cr, sr = math.cos(roll * 0.5), math.sin(roll * 0.5)
+        cp, sp = math.cos(pitch * 0.5), math.sin(pitch * 0.5)
+        self.q = normalize_quaternion([cr * cp, sr * cp, cr * sp, -sr * sp])
+
+    def update_calibration(
+        self, accel_mg: list[float], gyro_dps: list[float], dt_s: float, weight: float
+    ) -> None:
+        if weight < ACCEL_TRUST_MIN or vector_norm(gyro_dps) > CALIBRATION_GYRO_MAX_DPS:
+            self.accel_sum = [0.0, 0.0, 0.0]
+            self.gyro_sum = [0.0, 0.0, 0.0]
+            self.calibration_elapsed_s = 0.0
+            self.calibration_samples = 0
+            return
+        self.accel_sum = [a + b for a, b in zip(self.accel_sum, accel_mg)]
+        self.gyro_sum = [a + b for a, b in zip(self.gyro_sum, gyro_dps)]
+        self.calibration_elapsed_s += dt_s
+        self.calibration_samples += 1
+        if self.calibration_elapsed_s + (0.5 * dt_s) < CALIBRATION_TIME_S:
+            return
+        inverse_count = 1.0 / self.calibration_samples
+        self.bias = [value * inverse_count for value in self.gyro_sum]
+        mean_accel = [value * inverse_count for value in self.accel_sum]
+        self.align_from_accel(mean_accel)
+        self.ready = True
+        self.stationary = True
+        self.stationary_confidence = 1.0
+
+    def update_stationary(
+        self, gyro_dps: list[float], dt_s: float, weight: float
+    ) -> bool:
+        motion_corrected = [a - b for a, b in zip(self.motion, self.bias)]
+        raw_corrected = [a - b for a, b in zip(gyro_dps, self.bias)]
+        raw_norm = vector_norm(raw_corrected)
+        bias_allowed = (
+            weight >= ACCEL_TRUST_MIN
+            and vector_norm(motion_corrected) < STATIONARY_GYRO_DPS
+            and raw_norm < CALIBRATION_GYRO_MAX_DPS
+        )
+        delta = dt_s / (STATIONARY_ENTER_S if bias_allowed else STATIONARY_EXIT_S)
+        self.stationary_confidence += delta if bias_allowed else -delta
+        self.stationary_confidence = min(1.0, max(0.0, self.stationary_confidence))
+        if raw_norm >= CALIBRATION_GYRO_MAX_DPS or weight <= 0.0:
+            self.stationary = False
+            self.stationary_confidence = 0.0
+        elif self.stationary and self.stationary_confidence <= STATIONARY_EXIT_LEVEL:
+            self.stationary = False
+        elif not self.stationary and self.stationary_confidence >= 1.0:
+            self.stationary = True
+        return bias_allowed
+
+    def update(
+        self, accel_mg: list[float], gyro_dps: list[float], dt_s: float
+    ) -> None:
+        alpha = dt_s / (MOTION_TIME_CONSTANT_S + dt_s)
+        self.motion = [
+            old + alpha * (new - old) for old, new in zip(self.motion, gyro_dps)
+        ]
+        accel_norm, weight = self.accel_weight(accel_mg)
+        if weight <= 0.0:
+            self.accel_reject_count += 1
+        if not self.ready:
+            self.update_calibration(accel_mg, gyro_dps, dt_s, weight)
+            return
+        was_stationary = self.stationary
+        bias_allowed = self.update_stationary(gyro_dps, dt_s, weight)
+        if bias_allowed:
+            alpha = dt_s / (BIAS_TIME_CONSTANT_S + dt_s)
+            self.bias = [
+                old + alpha * (new - old) for old, new in zip(self.bias, gyro_dps)
+            ]
+        omega = [
+            math.radians(a - b) for a, b in zip(gyro_dps, self.bias)
+        ]
+        if was_stationary:
+            if bias_allowed:
+                self.pending_rotation = [0.0, 0.0, 0.0]
+            else:
+                self.pending_rotation = [
+                    pending + (rate * dt_s)
+                    for pending, rate in zip(self.pending_rotation, omega)
+                ]
+            if self.stationary:
+                omega = [0.0, 0.0, 0.0]
+            else:
+                omega = [value / dt_s for value in self.pending_rotation]
+                self.pending_rotation = [0.0, 0.0, 0.0]
+        if weight > 0.0 and accel_norm > 1.0e-6:
+            measured = [value / accel_norm for value in accel_mg]
+            estimated = [value / GRAVITY_MG for value in gravity_in_body(self.q)]
+            error = [
+                measured[1] * estimated[2] - measured[2] * estimated[1],
+                measured[2] * estimated[0] - measured[0] * estimated[2],
+                measured[0] * estimated[1] - measured[1] * estimated[0],
+            ]
+            omega = [
+                value + GRAVITY_GAIN * weight * correction
+                for value, correction in zip(omega, error)
+            ]
+        self.q = integrate_quaternion(self.q, omega, dt_s)
+
+    def euler_deg(self) -> list[float]:
+        w, x, y, z = self.q
+        pitch_sine = max(-1.0, min(1.0, 2.0 * ((w * y) - (z * x))))
+        return [
+            math.degrees(math.atan2(2.0 * ((w * x) + (y * z)), 1.0 - 2.0 * (x * x + y * y))),
+            math.degrees(math.asin(pitch_sine)),
+            math.degrees(math.atan2(2.0 * ((w * z) + (x * y)), 1.0 - 2.0 * (y * y + z * z))),
+        ]
+
+
+def sensor_noise(time_s: float) -> list[float]:
+    return [
+        0.7 * math.sin(73.0 * time_s),
+        0.8 * math.sin((91.0 * time_s) + 0.3),
+        1.1 * math.sin((113.0 * time_s) + 0.9),
+    ]
+
+
+def run_synthetic_scenario(
+    duration_s: float, rate_at_time, accel_adjustment=None, noise_at_time=None
+) -> tuple[AttitudeReference, list[float], list[list[float]]]:
+    dt_s = 0.002
+    estimator = AttitudeReference()
+    truth_q = [1.0, 0.0, 0.0, 0.0]
+    history: list[list[float]] = []
+    bias = [0.25, -0.18, 0.35]
+    for index in range(round(duration_s / dt_s)):
+        time_s = index * dt_s
+        true_rate_dps = list(rate_at_time(time_s))
+        truth_q = integrate_quaternion(
+            truth_q, [math.radians(value) for value in true_rate_dps], dt_s
+        )
+        accel_mg = gravity_in_body(truth_q)
+        if accel_adjustment is not None:
+            accel_mg = accel_adjustment(time_s, accel_mg)
+        noise = sensor_noise(time_s) if noise_at_time is None else noise_at_time(time_s)
+        gyro_dps = [
+            rate + offset + disturbance
+            for rate, offset, disturbance in zip(true_rate_dps, bias, noise)
+        ]
+        estimator.update(accel_mg, gyro_dps, dt_s)
+        history.append(estimator.euler_deg())
+    return estimator, truth_q, history
+
+
+def run_self_tests() -> dict[str, dict[str, float]]:
+    results: dict[str, dict[str, float]] = {}
+
+    yaw_filter, yaw_truth, _ = run_synthetic_scenario(
+        15.0, lambda t: (0.0, 0.0, 90.0 if 6.0 <= t < 10.0 else 0.0)
+    )
+    yaw_error = wrap_degrees(yaw_filter.euler_deg()[2])
+    results["yaw_360_return"] = {
+        "yaw_error_deg": abs(yaw_error),
+        "truth_w": yaw_truth[0],
+    }
+    if abs(yaw_error) > 0.5:
+        raise AssertionError(f"360 deg yaw error {yaw_error:.6f} deg")
+
+    slow_rate_dps = 3.0
+    slow_start_s = 6.0
+    slow_end_s = slow_start_s + (360.0 / slow_rate_dps)
+    slow_filter, _, _ = run_synthetic_scenario(
+        slow_end_s + 3.0,
+        lambda t: (0.0, 0.0, slow_rate_dps if slow_start_s <= t < slow_end_s else 0.0),
+    )
+    slow_error = wrap_degrees(slow_filter.euler_deg()[2])
+    results["yaw_360_slow"] = {"yaw_error_deg": abs(slow_error)}
+    if abs(slow_error) > 0.5:
+        raise AssertionError(f"slow 360 deg yaw error {slow_error:.6f} deg")
+
+    tilt_filter, _, _ = run_synthetic_scenario(
+        15.0,
+        lambda t: (0.0, 45.0 if 6.0 <= t < 8.0 else (-45.0 if 8.0 <= t < 10.0 else 0.0), 0.0),
+    )
+    tilt_euler = tilt_filter.euler_deg()
+    results["pitch_return"] = {
+        "roll_error_deg": abs(tilt_euler[0]),
+        "pitch_error_deg": abs(tilt_euler[1]),
+        "yaw_error_deg": abs(tilt_euler[2]),
+    }
+    if max(abs(tilt_euler[0]), abs(tilt_euler[1])) > 0.5:
+        raise AssertionError(f"pitch return error {tilt_euler}")
+
+    def shock(time_s: float, accel_mg: list[float]) -> list[float]:
+        if 7.0 <= time_s < 8.0:
+            return [accel_mg[0] + 1000.0, accel_mg[1], accel_mg[2]]
+        return accel_mg
+
+    shock_filter, _, _ = run_synthetic_scenario(
+        12.0, lambda _t: (0.0, 0.0, 0.0), shock
+    )
+    shock_euler = shock_filter.euler_deg()
+    results["linear_accel_rejection"] = {
+        "roll_error_deg": abs(shock_euler[0]),
+        "pitch_error_deg": abs(shock_euler[1]),
+        "rejected_samples": float(shock_filter.accel_reject_count),
+    }
+    if max(abs(shock_euler[0]), abs(shock_euler[1])) > 1.0:
+        raise AssertionError(f"linear acceleration recovery error {shock_euler}")
+
+    static_filter, _, static_history = run_synthetic_scenario(
+        65.0, lambda _t: (0.0, 0.0, 0.0)
+    )
+    settled_yaw = [sample[2] for sample in static_history[3000:]]
+    yaw_peak_to_peak = max(settled_yaw) - min(settled_yaw)
+    results["static_60s"] = {"yaw_peak_to_peak_deg": yaw_peak_to_peak}
+    if yaw_peak_to_peak > 0.2:
+        raise AssertionError(f"static yaw peak-to-peak {yaw_peak_to_peak:.6f} deg")
+
+    random_source = random.Random(20260710)
+
+    def broadband_noise(_time_s: float) -> list[float]:
+        return [
+            random_source.gauss(0.0, 3.454857),
+            random_source.gauss(0.0, 4.510656),
+            random_source.gauss(0.0, 6.050673),
+        ]
+
+    broadband_filter, _, broadband_history = run_synthetic_scenario(
+        65.0, lambda _t: (0.0, 0.0, 0.0), noise_at_time=broadband_noise
+    )
+    broadband_yaw = [sample[2] for sample in broadband_history[3000:]]
+    broadband_peak_to_peak = max(broadband_yaw) - min(broadband_yaw)
+    results["broadband_static_60s"] = {
+        "yaw_peak_to_peak_deg": broadband_peak_to_peak,
+        "stationary": float(broadband_filter.stationary),
+    }
+    if broadband_peak_to_peak > 0.2:
+        raise AssertionError(
+            f"broadband static yaw peak-to-peak {broadband_peak_to_peak:.6f} deg"
+        )
+    return results
+
+
+def analyze_capture(path: Path, sample_period_s: float) -> dict[str, object]:
+    rows: list[list[float]] = []
+    invalid_lines = 0
+    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        try:
+            values = [float(field) for field in line.split(",")]
+        except ValueError:
+            invalid_lines += 1
+            continue
+        if len(values) == 6:
+            rows.append(values)
+        else:
+            invalid_lines += 1
+    if not rows:
+        raise ValueError(f"no six-column samples in {path}")
+    columns = list(zip(*rows))
+    means = [statistics.fmean(column) for column in columns]
+    standard_deviations = [statistics.stdev(column) for column in columns]
+    outliers = sum(
+        1
+        for row in rows
+        if abs(vector_norm(row[:3]) - GRAVITY_MG) > 50.0 or vector_norm(row[3:]) > 20.0
+    )
+    raw_integral_deg = [
+        sum(row[axis] for row in rows) * sample_period_s for axis in range(3, 6)
+    ]
+    return {
+        "valid_samples": len(rows),
+        "invalid_or_log_lines": invalid_lines,
+        "duration_s_assuming_output_period": len(rows) * sample_period_s,
+        "column_mean": means,
+        "column_stddev": standard_deviations,
+        "outlier_samples": outliers,
+        "raw_gyro_integral_deg": raw_integral_deg,
+        "warning": "The capture is a 20 Hz latest-value stream without per-frame timestamps, not a 500 Hz motion trajectory.",
+    }
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--data", type=Path, help="mixed CSV/log BMI088 capture")
+    parser.add_argument("--sample-period", type=float, default=0.05)
+    parser.add_argument("--self-test", action="store_true")
+    args = parser.parse_args()
+    report: dict[str, object] = {}
+    if args.data is not None:
+        report["capture"] = analyze_capture(args.data, args.sample_period)
+    if args.self_test or args.data is None:
+        report["self_tests"] = run_self_tests()
+    print(json.dumps(report, ensure_ascii=False, indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
