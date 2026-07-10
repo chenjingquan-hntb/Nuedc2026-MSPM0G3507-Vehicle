@@ -33,25 +33,43 @@
 #include "ti_msp_dl_config.h"
 #include "System/sys_tick.h"
 #include "Config/config_errors.h"
+#include "Config/config_params.h"
 #include "App/app_scheduler.h"
 #include "BSP/bsp_spi.h"
 #include "BSP/bsp_uart.h"
+#include "Module/attitude.h"
 #include "Module/imu.h"
 #include "System/sys_debug.h"
 
 /* ---- IMU 传感器缓存 (由 imu_read_task 写入, imu_debug_task 读取) ---- */
-static Imu_Vec3_t g_imu_accel;
-static Imu_Vec3_t g_imu_gyro;
+static Imu_Vec3_t G_imu_accel;
+static Imu_Vec3_t G_imu_gyro;
 
-/* ---- IMU 周期读取任务: 每 2ms ---- */
+/**
+ * @brief   读取一帧 IMU 并推进姿态解算
+ * @retval  ERR_OK: 成功
+ * @retval  其他: IMU 通信或姿态更新错误
+ */
 static int imu_read_task(void)
 {
+    Attitude_Sample_t attitude_sample;
     int ret;
 
-    ret = Imu_ReadAccel(&g_imu_accel);
+    ret = Imu_ReadAccel(&G_imu_accel);
     if (ret != ERR_OK) return ret;
 
-    ret = Imu_ReadGyro(&g_imu_gyro);
+    ret = Imu_ReadGyro(&G_imu_gyro);
+    if (ret != ERR_OK) return ret;
+
+    attitude_sample.accel_mg.x = G_imu_accel.x;
+    attitude_sample.accel_mg.y = G_imu_accel.y;
+    attitude_sample.accel_mg.z = G_imu_accel.z;
+    attitude_sample.gyro_dps.x = G_imu_gyro.x;
+    attitude_sample.gyro_dps.y = G_imu_gyro.y;
+    attitude_sample.gyro_dps.z = G_imu_gyro.z;
+    attitude_sample.dt_s = (float)ATTITUDE_UPDATE_PERIOD_MS / 1000.0f;
+
+    ret = Attitude_Update(&attitude_sample);
     if (ret != ERR_OK) return ret;
 
     return ERR_OK;
@@ -63,102 +81,119 @@ static int imu_read_task(void)
  */
 #define OVERRUN_LOG_INTERVAL  1000
 
-/* ---- IMU 数据上报任务: 每 50ms, CSV 格式 ---- */
+/**
+ * @brief   以 CSV 格式输出当前六轴缓存
+ * @retval  ERR_OK: 成功
+ * @retval  其他: UART 输出错误
+ */
 static int imu_debug_task(void)
 {
     return Debug_Printf("%.2f,%.2f,%.2f,%.2f,%.2f,%.2f",
-                        g_imu_accel.x, g_imu_accel.y, g_imu_accel.z,
-                        g_imu_gyro.x,  g_imu_gyro.y,  g_imu_gyro.z);
+                        G_imu_accel.x, G_imu_accel.y, G_imu_accel.z,
+                        G_imu_gyro.x,  G_imu_gyro.y,  G_imu_gyro.z);
 }
 
-int main(void)
+/** @brief 初始化通信、IMU 和姿态解算模块。 */
+static int initialize_sensor_stack(void)
 {
-    SYSCFG_DL_init();
-    AppTick_Init();
-
     int ret = BSP_SPI_Init();
-    if (ret != ERR_OK) {
-        while (1) { __BKPT(0); }
-    }
-
+    if (ret != ERR_OK) return ret;
     ret = BSP_UART_Init();
-    if (ret != ERR_OK) {
-        while (1) { __BKPT(0); }
-    }
-
-    Debug_Init();
-
+    if (ret != ERR_OK) return ret;
+    ret = Debug_Init();
+    if (ret != ERR_OK) return ret;
     ret = Imu_Init();
     if (ret != ERR_OK) {
-        Debug_Log(LOG_FATAL, "IMU", "Init failed, err=%d", ret);
-        while (1) { __BKPT(0); }
+        (void)Debug_Log(LOG_FATAL, "IMU", "Init failed, err=%d", ret);
+        return ret;
     }
-    Debug_Log(LOG_INFO, "IMU", "BMI088 initialized OK");
-
+    (void)Debug_Log(LOG_INFO, "IMU", "BMI088 initialized OK");
     ret = Imu_SelfTest();
     if (ret != ERR_OK) {
-        Debug_Log(LOG_WARN, "IMU", "SelfTest failed, err=%d — degraded", ret);
+        (void)Debug_Log(LOG_WARN, "IMU", "SelfTest failed, err=%d - degraded", ret);
     } else {
-        Debug_Log(LOG_INFO, "IMU", "SelfTest passed");
+        (void)Debug_Log(LOG_INFO, "IMU", "SelfTest passed");
     }
-
-    ret = AppScheduler_Init();
+    ret = Attitude_Init();
+    if (ret != ERR_OK) return ret;
+    ret = Attitude_SelfTest();
     if (ret != ERR_OK) {
-        Debug_Log(LOG_FATAL, "SCHED", "Init failed, err=%d", ret);
-        while (1) {
-            __BKPT(0);
-        }
+        (void)Debug_Log(LOG_FATAL, "ATT", "SelfTest failed, err=%d", ret);
+        return ret;
     }
+    return ERR_OK;
+}
 
-    Debug_Log(LOG_INFO, "SYS", "Scheduler started, entering main loop");
-
-    /*
-     * ---- 注册周期性任务 ----
-     *
-     * 时间槽约定:
-     *   offset=0  period=1ms   → 高速控制环 (PID/编码器)
-     *   offset=1  period=2ms   → 传感器轮询 (IMU)
-     *   offset=0  period=10ms  → 状态机推进
-     *   offset=0  period=50ms  → IMU 数据上报 (JustFloat, 20Hz)
-     */
-
-    ret = AppScheduler_RegisterTask("IMU_Read", imu_read_task, 2, 1, 150);
+/** @brief 初始化调度器并注册当前周期任务。 */
+static int initialize_scheduler(void)
+{
+    int ret = AppScheduler_Init();
     if (ret != ERR_OK) {
-        Debug_Log(LOG_ERROR, "SCHED", "Register IMU_Read failed, err=%d", ret);
+        (void)Debug_Log(LOG_FATAL, "SCHED", "Init failed, err=%d", ret);
+        return ret;
     }
-
+    ret = AppScheduler_RegisterTask("IMU_Read", imu_read_task,
+                                    ATTITUDE_UPDATE_PERIOD_MS, 1, 150);
+    if (ret != ERR_OK) {
+        (void)Debug_Log(LOG_ERROR, "SCHED", "Register IMU_Read failed, err=%d", ret);
+        return ret;
+    }
     ret = AppScheduler_RegisterTask("IMU_Debug", imu_debug_task, 50, 0, 1000);
     if (ret != ERR_OK) {
-        Debug_Log(LOG_ERROR, "SCHED", "Register IMU_Debug failed, err=%d", ret);
+        (void)Debug_Log(LOG_ERROR, "SCHED", "Register IMU_Debug failed, err=%d", ret);
+        return ret;
     }
+    return ERR_OK;
+}
 
-    static uint32_t s_overrun_silent = 0;
+/** @brief 对调度器告警做限频输出。 */
+static int report_scheduler_result(int scheduler_result)
+{
+    static uint32_t overrun_silent = 0U;
+
+    if (scheduler_result == ERR_OVERRUN) {
+        overrun_silent++;
+        if (overrun_silent >= OVERRUN_LOG_INTERVAL) {
+            uint32_t total;
+            uint32_t missed;
+            AppScheduler_GetStats(&total, &missed, NULL);
+            overrun_silent = 0U;
+            return Debug_Log(LOG_WARN, "SCHED",
+                             "Tick overrun: %lu total, %lu missed",
+                             total, missed);
+        }
+    } else if (scheduler_result == ERR_FAULT) {
+        const char *fault_name;
+        int fault_error;
+        int ret = AppScheduler_GetFaultInfo(&fault_name, &fault_error, NULL);
+        if (ret != ERR_OK) {
+            return ret;
+        }
+        return Debug_Log(LOG_ERROR, "SCHED",
+                         "Task '%s' failed consecutively, err=%d",
+                         fault_name, fault_error);
+    }
+    return ERR_OK;
+}
+
+/** @brief 初始化固件并持续运行合作式调度器。 */
+int main(void)
+{
+    int ret;
+
+    SYSCFG_DL_init();
+    ret = AppTick_Init();
+    if (ret == ERR_OK) ret = initialize_sensor_stack();
+    if (ret == ERR_OK) ret = initialize_scheduler();
+    if (ret != ERR_OK) {
+        while (1) { __BKPT(0); }
+    }
+    (void)Debug_Log(LOG_INFO, "SYS", "Scheduler started, entering main loop");
 
     while (1) {
         ret = AppScheduler_Run();
-
-        if (ret == ERR_OVERRUN) {
-            s_overrun_silent++;
-            if (s_overrun_silent >= OVERRUN_LOG_INTERVAL) {
-                uint32_t total;
-                uint32_t missed;
-                AppScheduler_GetStats(&total, &missed, NULL);
-                Debug_Log(LOG_WARN, "SCHED",
-                          "Tick overrun: %lu total, %lu missed",
-                          total, missed);
-                s_overrun_silent = 0;
-            }
-        }
-
-        if (ret == ERR_FAULT) {
-            const char *fault_name;
-            int         fault_err;
-            if (AppScheduler_GetFaultInfo(&fault_name, &fault_err, NULL)
-                == ERR_OK) {
-                Debug_Log(LOG_ERROR, "SCHED",
-                          "Task '%s' failed consecutively, err=%d",
-                          fault_name, fault_err);
-            }
+        if (ret != ERR_OK) {
+            (void)report_scheduler_result(ret);
         }
     }
 }
