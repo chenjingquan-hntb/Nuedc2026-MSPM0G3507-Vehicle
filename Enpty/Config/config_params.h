@@ -44,4 +44,28 @@
 #define ATTITUDE_TEMP_SLOPE_MAX_DPS_PER_C   0.5f
 #define ATTITUDE_TEMP_EXTRAPOLATION_MAX_C   2.0f
 
+/* Ganwei 8-channel line sensor processing */
+#define LINE_SENSOR_SERVICE_PERIOD_MS           1U
+#define LINE_SENSOR_ADC_MAX_VALUE               4095U
+#define LINE_SENSOR_NORMALIZED_MAX              1000U
+#define LINE_SENSOR_LINE_ON_THRESHOLD           667U
+#define LINE_SENSOR_LINE_OFF_THRESHOLD          333U
+#define LINE_SENSOR_MIN_TOTAL_NORMALIZED        300U
+#define LINE_SENSOR_WIDE_ACTIVE_COUNT           5U
+#define LINE_SENSOR_STARTUP_SERVICE_LIMIT       10U
+#define LINE_SENSOR_STALE_SERVICE_LIMIT         10U
+#define LINE_SENSOR_CALIBRATION_SAMPLE_COUNT    64U
+#define LINE_SENSOR_CALIBRATION_MIN_SPAN        64U
+#define LINE_SENSOR_CALIBRATION_REPORT_PERIOD_MS 50U
+
+/* 0=normal, 1=capture white background, 2=capture black line at boot. */
+#define LINE_SENSOR_BOOT_CALIBRATION_TARGET     0U
+
+/* Replace these values after on-vehicle white-background/black-line testing. */
+#define LINE_SENSOR_COMPILED_CALIBRATION_VALID  0
+#define LINE_SENSOR_COMPILED_BACKGROUND_VALUES \
+    {0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U}
+#define LINE_SENSOR_COMPILED_LINE_VALUES \
+    {0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U}
+
 #endif /* CONFIG_PARAMS_H */

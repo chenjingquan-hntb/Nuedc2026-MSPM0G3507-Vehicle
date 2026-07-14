@@ -31,20 +31,30 @@
  */
 
 #include "ti_msp_dl_config.h"
+#include <stdbool.h>
 #include "System/sys_tick.h"
 #include "Config/config_errors.h"
 #include "Config/config_params.h"
 #include "App/app_scheduler.h"
+#include "BSP/bsp_line_sensor.h"
 #include "BSP/bsp_spi.h"
 #include "BSP/bsp_uart.h"
 #include "Module/attitude.h"
 #include "Module/imu.h"
+#include "Module/line_sensor.h"
 #include "System/sys_debug.h"
+#ifdef INCLUDE_TESTS
+#include "Test/test_line_sensor.h"
+#endif
 
 /* ---- IMU 传感器缓存 (由 imu_read_task 写入, imu_debug_task 读取) ---- */
 static Imu_Vec3_t G_imu_accel;
 static Imu_Vec3_t G_imu_gyro;
 static float G_imu_temperature_c;
+static bool G_line_sensor_self_test_reported;
+#if LINE_SENSOR_BOOT_CALIBRATION_TARGET != 0U
+static uint8_t G_line_sensor_calibration_report_step;
+#endif
 
 /**
  * @brief   读取一帧 IMU 并推进姿态解算
@@ -105,6 +115,121 @@ static int imu_temperature_task(void)
     return Imu_ReadTemp(&G_imu_temperature_c);
 }
 
+/** @brief Process the latest complete 8-channel line sensor frame. */
+static int line_sensor_service_task(void)
+{
+    int ret = LineSensor_Service();
+    if (ret == ERR_BUSY) return ERR_OK;
+    return ret;
+}
+
+/** @brief Emit one bounded fragment of the selected calibration surface. */
+#if LINE_SENSOR_BOOT_CALIBRATION_TARGET != 0U
+static int report_line_sensor_calibration(const LineSensor_Calibration_t *calibration)
+{
+    if (calibration == NULL) return ERR_PARAM;
+    const uint16_t *values;
+    uint8_t index;
+    int ret;
+
+#if LINE_SENSOR_BOOT_CALIBRATION_TARGET == 1U
+    values = calibration->background;
+#else
+    values = calibration->line;
+#endif
+    index = G_line_sensor_calibration_report_step;
+    if (index >= LINE_SENSOR_CHANNEL_COUNT) return ERR_OK;
+#if LINE_SENSOR_BOOT_CALIBRATION_TARGET == 1U
+    ret = Debug_Printf("B%u=%u", (unsigned int)index + 1U,
+                       (unsigned int)values[index]);
+#else
+    ret = Debug_Printf("L%u=%u", (unsigned int)index + 1U,
+                       (unsigned int)values[index]);
+#endif
+    if (ret == ERR_OK) G_line_sensor_calibration_report_step++;
+    return ret;
+}
+#endif
+
+/** @brief Report deferred self-test and boot calibration results once. */
+static int line_sensor_report_task(void)
+{
+    LineSensor_Calibration_t calibration;
+    LineSensor_CalibrationState_t state;
+    uint16_t sample_count;
+    int ret;
+
+    if (!G_line_sensor_self_test_reported) {
+        ret = LineSensor_SelfTest();
+        if (ret == ERR_BUSY) return ERR_OK;
+        if (ret != ERR_OK) return ret;
+        ret = Debug_Printf("LINE OK");
+        if (ret == ERR_OK) G_line_sensor_self_test_reported = true;
+        return ret;
+    }
+#if LINE_SENSOR_BOOT_CALIBRATION_TARGET != 0U
+    ret = LineSensor_GetCalibrationState(&state, &sample_count);
+    if (ret != ERR_OK) return ret;
+    if ((state == LINE_SENSOR_CAL_STATE_COLLECTING_BACKGROUND) ||
+        (state == LINE_SENSOR_CAL_STATE_COLLECTING_LINE)) return ERR_OK;
+    if (state == LINE_SENSOR_CAL_STATE_FAULT) return ERR_FAULT;
+    if (G_line_sensor_calibration_report_step < LINE_SENSOR_CHANNEL_COUNT) {
+        ret = LineSensor_GetCalibration(&calibration);
+        if (ret != ERR_OK) return ret;
+        return report_line_sensor_calibration(&calibration);
+    }
+#else
+    (void)calibration;
+    (void)state;
+    (void)sample_count;
+#endif
+    return ERR_OK;
+}
+
+/** @brief Release line sensor resources in reverse initialization order. */
+static int deinitialize_line_sensor(void)
+{
+    int module_ret = LineSensor_DeInit();
+    int bsp_ret = BSP_LineSensor_DeInit();
+
+    if ((module_ret != ERR_OK) && (module_ret != ERR_NOT_INIT)) {
+        return module_ret;
+    }
+    if ((bsp_ret != ERR_OK) && (bsp_ret != ERR_NOT_INIT)) return bsp_ret;
+    return ERR_OK;
+}
+
+/** @brief Initialize scanner, module, and optional boot calibration. */
+static int initialize_line_sensor(void)
+{
+    int cleanup_ret;
+    int ret = BSP_LineSensor_Init();
+    if (ret != ERR_OK) return ret;
+    ret = LineSensor_Init();
+    if (ret != ERR_OK) {
+        cleanup_ret = BSP_LineSensor_DeInit();
+        return (cleanup_ret == ERR_OK) ? ret : cleanup_ret;
+    }
+#if LINE_SENSOR_BOOT_CALIBRATION_TARGET == 1U
+    ret = LineSensor_StartCalibration(LINE_SENSOR_CALIBRATION_BACKGROUND);
+#elif LINE_SENSOR_BOOT_CALIBRATION_TARGET == 2U
+    ret = LineSensor_StartCalibration(LINE_SENSOR_CALIBRATION_LINE);
+#elif LINE_SENSOR_BOOT_CALIBRATION_TARGET == 0U
+    ret = ERR_OK;
+#else
+#error "LINE_SENSOR_BOOT_CALIBRATION_TARGET must be 0, 1, or 2"
+#endif
+    if (ret != ERR_OK) {
+        cleanup_ret = deinitialize_line_sensor();
+        return (cleanup_ret == ERR_OK) ? ret : cleanup_ret;
+    }
+    G_line_sensor_self_test_reported = false;
+#if LINE_SENSOR_BOOT_CALIBRATION_TARGET != 0U
+    G_line_sensor_calibration_report_step = 0U;
+#endif
+    return ERR_OK;
+}
+
 /** @brief 初始化通信、IMU 和姿态解算模块。 */
 static int initialize_sensor_stack(void)
 {
@@ -114,6 +239,9 @@ static int initialize_sensor_stack(void)
     if (ret != ERR_OK) return ret;
     ret = Debug_Init();
     if (ret != ERR_OK) return ret;
+    ret = initialize_line_sensor();
+    if (ret != ERR_OK) return ret;
+    (void)Debug_Log(LOG_INFO, "LINE", "8-channel scanner scheduled at 500Hz");
     ret = Imu_Init();
     if (ret != ERR_OK) {
         (void)Debug_Log(LOG_FATAL, "IMU", "Init failed, err=%d", ret);
@@ -163,6 +291,19 @@ static int initialize_scheduler(void)
         (void)Debug_Log(LOG_ERROR, "SCHED", "Register IMU_Temp failed, err=%d", ret);
         return ret;
     }
+    ret = AppScheduler_RegisterTask("LineSensor", line_sensor_service_task,
+                                    LINE_SENSOR_SERVICE_PERIOD_MS, 0, 100);
+    if (ret != ERR_OK) {
+        (void)Debug_Log(LOG_ERROR, "SCHED", "Register LineSensor failed, err=%d", ret);
+        return ret;
+    }
+    ret = AppScheduler_RegisterTask("LineReport", line_sensor_report_task,
+                                    LINE_SENSOR_CALIBRATION_REPORT_PERIOD_MS,
+                                    5, 1000);
+    if (ret != ERR_OK) {
+        (void)Debug_Log(LOG_ERROR, "SCHED", "Register LineReport failed, err=%d", ret);
+        return ret;
+    }
     return ERR_OK;
 }
 
@@ -203,6 +344,9 @@ int main(void)
 
     SYSCFG_DL_init();
     ret = AppTick_Init();
+#ifdef INCLUDE_TESTS
+    if (ret == ERR_OK) ret = Test_LineSensor_RunAll();
+#endif
     if (ret == ERR_OK) ret = initialize_sensor_stack();
     if (ret == ERR_OK) ret = initialize_scheduler();
     if (ret != ERR_OK) {

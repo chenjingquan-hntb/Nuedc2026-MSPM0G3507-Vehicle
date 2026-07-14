@@ -13,14 +13,19 @@
 /**
  * Import the modules used in this configuration.
  */
+const ADC12  = scripting.addModule("/ti/driverlib/ADC12", {}, false);
+const ADC121 = ADC12.addInstance();
 const GPIO   = scripting.addModule("/ti/driverlib/GPIO", {}, false);
 const GPIO1  = GPIO.addInstance();
 const GPIO2  = GPIO.addInstance();
+const GPIO3  = GPIO.addInstance();
+const GPIO4  = GPIO.addInstance();
 const SPI    = scripting.addModule("/ti/driverlib/SPI", {}, false);
 const SPI1   = SPI.addInstance();
 const SYSCTL = scripting.addModule("/ti/driverlib/SYSCTL");
 const TIMER  = scripting.addModule("/ti/driverlib/TIMER", {}, false);
 const TIMER1 = TIMER.addInstance();
+const TIMER2 = TIMER.addInstance();
 const UART   = scripting.addModule("/ti/driverlib/UART", {}, false);
 const UART1  = UART.addInstance();
 
@@ -42,6 +47,16 @@ multiplier2.multiplyValue = 10;
 const mux8       = system.clockTree["HSCLKMUX"];
 mux8.inputSelect = "HSCLKMUX_SYSPLL2X";
 
+ADC121.$name                      = "LINE_SENSOR_ADC";
+ADC121.adcMem0chansel             = "DL_ADC12_INPUT_CHAN_2";
+ADC121.trigSrc                    = "DL_ADC12_TRIG_SRC_EVENT";
+ADC121.subChanID                  = 1;
+ADC121.powerDownMode              = "DL_ADC12_POWER_DOWN_MODE_MANUAL";
+ADC121.sampleTime0                = "2us";
+ADC121.enabledInterrupts          = ["DL_ADC12_INTERRUPT_MEM0_RESULT_LOADED","DL_ADC12_INTERRUPT_OVERFLOW","DL_ADC12_INTERRUPT_TRIG_OVF"];
+ADC121.peripheral.adcPin2.$assign = "PA25";
+ADC121.adcPin2Config.$name        = "ti_driverlib_gpio_GPIOPinGeneric9";
+
 GPIO1.$name                              = "LED1";
 GPIO1.port                               = "PORTB";
 GPIO1.associatedPins[0].$name            = "PIN_22";
@@ -57,6 +72,19 @@ GPIO2.associatedPins[0].assignedPin = "6";
 GPIO2.associatedPins[0].$name       = "CS1_A";
 GPIO2.associatedPins[1].assignedPin = "27";
 GPIO2.associatedPins[1].$name       = "CS2_G";
+
+GPIO3.$name                         = "LINE_SENSOR_MUX_A";
+GPIO3.port                          = "PORTA";
+GPIO3.associatedPins.create(2);
+GPIO3.associatedPins[0].$name       = "AD0";
+GPIO3.associatedPins[0].pin.$assign = "PA31";
+GPIO3.associatedPins[1].$name       = "AD1";
+GPIO3.associatedPins[1].pin.$assign = "PA28";
+
+GPIO4.$name                         = "LINE_SENSOR_MUX_B";
+GPIO4.port                          = "PORTB";
+GPIO4.associatedPins[0].$name       = "AD2";
+GPIO4.associatedPins[0].pin.$assign = "PB1";
 
 SPI1.$name                              = "BMI088SPI";
 SPI1.chipSelect                         = ["0","1"];
@@ -86,6 +114,13 @@ TIMER1.timerPeriod        = "1ms";
 TIMER1.interrupts         = ["ZERO"];
 TIMER1.peripheral.$assign = "TIMG12";
 
+TIMER2.$name                       = "LINE_SENSOR_SCAN_TIMER";
+TIMER2.timerMode                   = "PERIODIC";
+TIMER2.timerPeriod                 = "250us";
+TIMER2.event1PublisherChannel      = 1;
+TIMER2.event1ControllerInterruptEn = ["ZERO_EVENT"];
+TIMER2.peripheral.$assign          = "TIMG0";
+
 UART1.targetBaudRate                   = 115200;
 UART1.$name                            = "VOFA";
 UART1.peripheral.$assign               = "UART0";
@@ -105,6 +140,7 @@ UART1.rxPinConfig.passedPeripheralType = scripting.forceWrite("Digital");
  * re-solve from scratch.
  */
 GPIO1.associatedPins[0].pin.$suggestSolution = "PB22";
+ADC121.peripheral.$suggestSolution           = "ADC0";
 Board.peripheral.$suggestSolution            = "DEBUGSS";
 Board.peripheral.swclkPin.$suggestSolution   = "PA20";
 Board.peripheral.swdioPin.$suggestSolution   = "PA19";
