@@ -15,6 +15,7 @@
 #include "app_scheduler.h"
 #include "System/sys_tick.h"
 #include "Config/config_errors.h"
+#include <stdbool.h>
 #include <stddef.h>
 
 /* ================================================================
@@ -125,6 +126,7 @@ int AppScheduler_RegisterTask(const char *name, AppTask_Func_t func,
 int AppScheduler_Run(void)
 {
     uint32_t now = AppTick_Get();
+    bool overrun_detected = false;
 
     /* 未到新的 1ms 节拍 → 空转返回 */
     if (now == G_scheduler_last_tick) {
@@ -135,6 +137,7 @@ int AppScheduler_Run(void)
     if ((now - G_scheduler_last_tick) > 1U) {
         G_scheduler_tick_missed += (now - G_scheduler_last_tick - 1U);
         G_scheduler_overrun_count++;
+        overrun_detected = true;
     }
 
     /* 遍历任务表，执行就绪任务 */
@@ -174,7 +177,7 @@ int AppScheduler_Run(void)
     G_scheduler_last_tick = now;
 
     /* 如果本轮有 overrun 但没触发 FAULT，优先报 overrun */
-    if ((result == ERR_OK) && (G_scheduler_overrun_count > 0U)) {
+    if ((result == ERR_OK) && overrun_detected) {
         result = ERR_OVERRUN;
     }
 

@@ -36,15 +36,21 @@
 #include "Config/config_errors.h"
 #include "Config/config_params.h"
 #include "App/app_scheduler.h"
+#if APP_CAN_ENABLED
+#include "BSP/bsp_can.h"
+#endif
+#include "BSP/bsp_i2c.h"
 #include "BSP/bsp_line_sensor.h"
 #include "BSP/bsp_spi.h"
 #include "BSP/bsp_uart.h"
 #include "Module/attitude.h"
 #include "Module/imu.h"
 #include "Module/line_sensor.h"
+#include "Module/oled.h"
 #include "System/sys_debug.h"
 #ifdef INCLUDE_TESTS
 #include "Test/test_line_sensor.h"
+#include "Test/test_oled.h"
 #endif
 
 /* ---- IMU 传感器缓存 (由 imu_read_task 写入, imu_debug_task 读取) ---- */
@@ -52,6 +58,7 @@ static Imu_Vec3_t G_imu_accel;
 static Imu_Vec3_t G_imu_gyro;
 static float G_imu_temperature_c;
 static bool G_line_sensor_self_test_reported;
+static bool G_oled_degraded;
 #if LINE_SENSOR_BOOT_CALIBRATION_TARGET != 0U
 static uint8_t G_line_sensor_calibration_report_step;
 #endif
@@ -98,12 +105,14 @@ static int imu_read_task(void)
  * @retval  ERR_OK: 成功
  * @retval  其他: UART 输出错误
  */
+#if APP_IMU_UART_TELEMETRY_ENABLED
 static int imu_debug_task(void)
 {
     return Debug_Printf("%.2f,%.2f,%.2f,%.2f,%.2f,%.2f",
                         G_imu_accel.x, G_imu_accel.y, G_imu_accel.z,
                         G_imu_gyro.x,  G_imu_gyro.y,  G_imu_gyro.z);
 }
+#endif
 
 /**
  * @brief   刷新 BMI088 内置温度缓存
@@ -114,6 +123,94 @@ static int imu_temperature_task(void)
 {
     return Imu_ReadTemp(&G_imu_temperature_c);
 }
+
+/** @brief Degrade the non-critical display without starving sensor tasks. */
+static int degrade_oled(int error_code)
+{
+    if (error_code == ERR_OK) return ERR_PARAM;
+    if (!G_oled_degraded) {
+        G_oled_degraded = true;
+        (void)Debug_Log(LOG_ERROR, "OLED", "Display degraded, err=%d", error_code);
+    }
+    return ERR_OK;
+}
+
+/** @brief Advance one non-blocking OLED transfer state. */
+static int oled_service_task(void)
+{
+    int ret;
+
+    if (G_oled_degraded) return ERR_OK;
+    ret = Oled_Service();
+    return (ret == ERR_OK) ? ERR_OK : degrade_oled(ret);
+}
+
+/** @brief Map line processing state to the display contract. */
+static int map_line_status(LineSensor_Status_t status,
+                           Oled_LineStatus_t *display_status)
+{
+    if (display_status == NULL) return ERR_PARAM;
+
+    switch (status) {
+        case LINE_SENSOR_STATUS_CALIBRATION_INVALID:
+            *display_status = OLED_LINE_STATUS_CALIBRATION_INVALID;
+            break;
+        case LINE_SENSOR_STATUS_VALID:
+            *display_status = OLED_LINE_STATUS_VALID;
+            break;
+        case LINE_SENSOR_STATUS_LOST:
+            *display_status = OLED_LINE_STATUS_LOST;
+            break;
+        case LINE_SENSOR_STATUS_WIDE_LINE:
+            *display_status = OLED_LINE_STATUS_WIDE_LINE;
+            break;
+        case LINE_SENSOR_STATUS_STALE:
+            *display_status = OLED_LINE_STATUS_STALE;
+            break;
+        case LINE_SENSOR_STATUS_HARDWARE_FAULT:
+            *display_status = OLED_LINE_STATUS_HARDWARE_FAULT;
+            break;
+        default:
+            return ERR_RANGE;
+    }
+    return ERR_OK;
+}
+
+/** @brief Render the latest gyro and line sensor snapshots to the OLED. */
+static int oled_display_task(void)
+{
+    Oled_SensorData_t display_data = {0};
+    LineSensor_Data_t line_data;
+    uint8_t channel;
+    int ret;
+
+    if (G_oled_degraded) return ERR_OK;
+    ret = LineSensor_GetData(&line_data);
+    if (ret == ERR_BUSY) return ERR_OK;
+    if (ret != ERR_OK) return ret;
+    display_data.gyro_x_dps = G_imu_gyro.x;
+    display_data.gyro_y_dps = G_imu_gyro.y;
+    display_data.gyro_z_dps = G_imu_gyro.z;
+    for (channel = 0U; channel < LINE_SENSOR_CHANNEL_COUNT; channel++) {
+        display_data.line_raw[channel] = line_data.raw[channel];
+    }
+    display_data.line_sequence = line_data.sequence;
+    display_data.line_position_0p1_mm = line_data.position_0p1_mm;
+    display_data.line_mask = line_data.digital_mask;
+    ret = map_line_status(line_data.status, &display_data.line_status);
+    if (ret != ERR_OK) return ret;
+    ret = Oled_ShowSensorData(&display_data);
+    if (ret == ERR_BUSY) return ERR_OK;
+    return (ret == ERR_OK) ? ERR_OK : degrade_oled(ret);
+}
+
+#if APP_CAN_ENABLED
+/** @brief Advance bounded CAN transmit and receive work. */
+static int can_service_task(void)
+{
+    return BSP_CAN_Service();
+}
+#endif
 
 /** @brief Process the latest complete 8-channel line sensor frame. */
 static int line_sensor_service_task(void)
@@ -237,8 +334,17 @@ static int initialize_sensor_stack(void)
     if (ret != ERR_OK) return ret;
     ret = BSP_UART_Init();
     if (ret != ERR_OK) return ret;
+    ret = BSP_I2C_Init();
+    if (ret != ERR_OK) return ret;
     ret = Debug_Init();
     if (ret != ERR_OK) return ret;
+#if APP_CAN_ENABLED
+    ret = BSP_CAN_Init();
+    if (ret != ERR_OK) return ret;
+    ret = BSP_CAN_SelfTest();
+    if (ret != ERR_OK) return ret;
+    (void)Debug_Log(LOG_INFO, "CAN", "Classic CAN 1Mbps initialized");
+#endif
     ret = initialize_line_sensor();
     if (ret != ERR_OK) return ret;
     (void)Debug_Log(LOG_INFO, "LINE", "8-channel scanner scheduled at 500Hz");
@@ -263,6 +369,11 @@ static int initialize_sensor_stack(void)
         (void)Debug_Log(LOG_FATAL, "ATT", "SelfTest failed, err=%d", ret);
         return ret;
     }
+    ret = Oled_Init();
+    if (ret != ERR_OK) return degrade_oled(ret);
+    ret = Oled_SelfTest();
+    if ((ret != ERR_OK) && (ret != ERR_BUSY)) return degrade_oled(ret);
+    (void)Debug_Log(LOG_INFO, "OLED", "SSD1315 initialization scheduled");
     return ERR_OK;
 }
 
@@ -280,17 +391,39 @@ static int initialize_scheduler(void)
         (void)Debug_Log(LOG_ERROR, "SCHED", "Register IMU_Read failed, err=%d", ret);
         return ret;
     }
+#if APP_IMU_UART_TELEMETRY_ENABLED
     ret = AppScheduler_RegisterTask("IMU_Debug", imu_debug_task, 50, 0, 1000);
     if (ret != ERR_OK) {
         (void)Debug_Log(LOG_ERROR, "SCHED", "Register IMU_Debug failed, err=%d", ret);
         return ret;
     }
+#endif
     ret = AppScheduler_RegisterTask("IMU_Temp", imu_temperature_task,
                                     ATTITUDE_TEMPERATURE_PERIOD_MS, 2, 150);
     if (ret != ERR_OK) {
         (void)Debug_Log(LOG_ERROR, "SCHED", "Register IMU_Temp failed, err=%d", ret);
         return ret;
     }
+    ret = AppScheduler_RegisterTask("OLED_Service", oled_service_task,
+                                    OLED_SERVICE_PERIOD_MS, 0, 100);
+    if (ret != ERR_OK) {
+        (void)Debug_Log(LOG_ERROR, "SCHED", "Register OLED_Service failed, err=%d", ret);
+        return ret;
+    }
+    ret = AppScheduler_RegisterTask("OLED_Display", oled_display_task,
+                                    OLED_REFRESH_PERIOD_MS, 10, 300);
+    if (ret != ERR_OK) {
+        (void)Debug_Log(LOG_ERROR, "SCHED", "Register OLED_Display failed, err=%d", ret);
+        return ret;
+    }
+#if APP_CAN_ENABLED
+    ret = AppScheduler_RegisterTask("CAN_Service", can_service_task,
+                                    CAN_SERVICE_PERIOD_MS, 0, 100);
+    if (ret != ERR_OK) {
+        (void)Debug_Log(LOG_ERROR, "SCHED", "Register CAN_Service failed, err=%d", ret);
+        return ret;
+    }
+#endif
     ret = AppScheduler_RegisterTask("LineSensor", line_sensor_service_task,
                                     LINE_SENSOR_SERVICE_PERIOD_MS, 0, 100);
     if (ret != ERR_OK) {
@@ -346,6 +479,7 @@ int main(void)
     ret = AppTick_Init();
 #ifdef INCLUDE_TESTS
     if (ret == ERR_OK) ret = Test_LineSensor_RunAll();
+    if (ret == ERR_OK) ret = Test_Oled_RunAll();
 #endif
     if (ret == ERR_OK) ret = initialize_sensor_stack();
     if (ret == ERR_OK) ret = initialize_scheduler();

@@ -42,4 +42,11 @@
 /** 陀螺仪带宽: 0x00 = 2000Hz ODR, 532Hz BW */
 #define BMI088_GYRO_BANDWIDTH      0x00
 
+/* ================================================================
+ *  SSD1315 OLED hardware configuration
+ * ================================================================ */
+
+/** 7-bit I2C address selected by the module SA0 strap. */
+#define OLED_I2C_ADDRESS           0x3CU
+
 #endif /* CONFIG_BOARD_H */

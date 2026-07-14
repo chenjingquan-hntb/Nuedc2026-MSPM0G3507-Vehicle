@@ -10,6 +10,18 @@
 #ifndef CONFIG_PARAMS_H
 #define CONFIG_PARAMS_H
 
+/* App integration feature switches */
+#define APP_CAN_ENABLED                     0U
+#define APP_IMU_UART_TELEMETRY_ENABLED      0U
+
+#if (APP_CAN_ENABLED > 1U)
+#error "APP_CAN_ENABLED must be 0 or 1"
+#endif
+
+#if (APP_IMU_UART_TELEMETRY_ENABLED > 1U)
+#error "APP_IMU_UART_TELEMETRY_ENABLED must be 0 or 1"
+#endif
+
 /* 姿态解算输入与校准 */
 #define ATTITUDE_UPDATE_PERIOD_MS           2U
 #define ATTITUDE_TEMPERATURE_PERIOD_MS      1000U
@@ -43,6 +55,19 @@
 #define ATTITUDE_TEMP_MIN_OBSERVATIONS      20U
 #define ATTITUDE_TEMP_SLOPE_MAX_DPS_PER_C   0.5f
 #define ATTITUDE_TEMP_EXTRAPOLATION_MAX_C   2.0f
+
+/* SSD1315 OLED asynchronous service timing */
+#define OLED_SERVICE_PERIOD_MS              1U
+#define OLED_REFRESH_PERIOD_MS              100U
+#define OLED_POWERUP_DELAY_MS               100U
+#define OLED_TRANSFER_TIMEOUT_MS            50U
+#define OLED_POWERUP_DELAY_TICKS \
+    (OLED_POWERUP_DELAY_MS / OLED_SERVICE_PERIOD_MS)
+#define OLED_TRANSFER_TIMEOUT_TICKS \
+    (OLED_TRANSFER_TIMEOUT_MS / OLED_SERVICE_PERIOD_MS)
+
+/* Classic CAN deferred interrupt service timing */
+#define CAN_SERVICE_PERIOD_MS               1U
 
 /* Ganwei 8-channel line sensor processing */
 #define LINE_SENSOR_SERVICE_PERIOD_MS           1U
