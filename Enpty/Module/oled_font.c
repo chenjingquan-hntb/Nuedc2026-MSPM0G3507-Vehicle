@@ -72,5 +72,5 @@ int OledFont_GetGlyph(char character, uint8_t columns[5])
     for (column = 0U; column < OLED_FONT_COLUMN_COUNT; column++) {
         columns[column] = 0U;
     }
-    return ERR_NOT_FOUND;
+    return ERR_RANGE;
 }

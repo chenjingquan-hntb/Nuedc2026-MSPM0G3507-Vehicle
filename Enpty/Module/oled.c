@@ -161,7 +161,7 @@ static int draw_text(uint8_t page, const char *text)
 
     while ((*text != '\0') && (x < OLED_WIDTH_PIXELS)) {
         ret = OledFont_GetGlyph(*text, glyph);
-        if ((ret != ERR_OK) && (ret != ERR_NOT_FOUND)) return ret;
+        if ((ret != ERR_OK) && (ret != ERR_RANGE)) return ret;
         for (column = 0U; column < OLED_GLYPH_COLUMNS; column++) {
             if (x >= OLED_WIDTH_PIXELS) break;
             G_oled_frame_buffer[(page * OLED_WIDTH_PIXELS) + x] =
@@ -298,14 +298,9 @@ static int start_transfer(const uint8_t *data, uint16_t length,
     if (data == NULL) return ERR_PARAM;
     if (length == 0U) return ERR_RANGE;
     if (!G_oled_initialized) return ERR_NOT_INIT;
-    ret = BSP_I2C_WriteAsync(OLED_I2C_ADDRESS, data, length);
-    if (ret == ERR_BUSY) {
-        G_oled_wait_ticks++;
-        if (G_oled_wait_ticks < OLED_TRANSFER_TIMEOUT_TICKS) return ERR_OK;
-        ret = BSP_I2C_Abort();
-        if (ret != ERR_OK) return set_fault(ret);
-        return set_fault(ERR_TIMEOUT);
-    }
+    ret = BSP_I2C_WriteAsync(BSP_I2C_OWNER_OLED, OLED_I2C_ADDRESS, data,
+                             length, OLED_TRANSFER_TIMEOUT_MS);
+    if (ret == ERR_BUSY) return ERR_OK;
     if (ret != ERR_OK) return set_fault(ret);
     G_oled_wait_ticks = 0U;
     G_oled_state = wait_state;
@@ -313,14 +308,8 @@ static int start_transfer(const uint8_t *data, uint16_t length,
 }
 static int wait_transfer(Oled_State_t success_state)
 {
-    int ret = BSP_I2C_GetResult();
-    if (ret == ERR_BUSY) {
-        G_oled_wait_ticks++;
-        if (G_oled_wait_ticks < OLED_TRANSFER_TIMEOUT_TICKS) return ERR_OK;
-        ret = BSP_I2C_Abort();
-        if (ret != ERR_OK) return set_fault(ret);
-        return set_fault(ERR_TIMEOUT);
-    }
+    int ret = BSP_I2C_GetResult(BSP_I2C_OWNER_OLED);
+    if (ret == ERR_BUSY) return ERR_OK;
     if (ret != ERR_OK) return set_fault(ret);
     G_oled_wait_ticks = 0U;
     G_oled_state = success_state;
@@ -386,7 +375,7 @@ int Oled_DeInit(void)
 
     if (!G_oled_initialized) return ERR_NOT_INIT;
 
-    ret = BSP_I2C_Abort();
+    ret = BSP_I2C_Abort(BSP_I2C_OWNER_OLED);
     if (ret != ERR_OK) return ret;
     G_oled_initialized = false;
     G_oled_refresh_requested = false;

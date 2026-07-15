@@ -36,12 +36,18 @@ static volatile BspI2C_State_t G_i2c_state = BSP_I2C_STATE_IDLE;
 static const uint8_t *volatile G_i2c_tx_data = NULL;
 static volatile uint16_t G_i2c_tx_length = 0U;
 static volatile uint16_t G_i2c_tx_count = 0U;
+static BSP_I2C_Owner_t G_i2c_owner = BSP_I2C_OWNER_COUNT;
+static uint16_t G_i2c_started_us;
+static uint16_t G_i2c_timeout_us;
 
 static int reset_context(void)
 {
     G_i2c_tx_data = NULL;
     G_i2c_tx_length = 0U;
     G_i2c_tx_count = 0U;
+    G_i2c_owner = BSP_I2C_OWNER_COUNT;
+    G_i2c_started_us = 0U;
+    G_i2c_timeout_us = 0U;
     G_i2c_state = BSP_I2C_STATE_IDLE;
     return ERR_OK;
 }
@@ -58,13 +64,21 @@ static int reset_hardware(void)
 
 static int consume_terminal_result(int result)
 {
+    bool irq_enabled;
     int reset_result;
 
+    irq_enabled = (NVIC_GetEnableIRQ(OLEDI2C_INST_INT_IRQN) != 0U);
+    NVIC_DisableIRQ(OLEDI2C_INST_INT_IRQN);
     if (result != ERR_OK) {
         reset_result = reset_hardware();
-        if (reset_result != ERR_OK) return reset_result;
+        if (reset_result != ERR_OK) {
+            if (irq_enabled) NVIC_EnableIRQ(OLEDI2C_INST_INT_IRQN);
+            return reset_result;
+        }
     }
+    NVIC_ClearPendingIRQ(OLEDI2C_INST_INT_IRQN);
     reset_result = reset_context();
+    if (irq_enabled) NVIC_EnableIRQ(OLEDI2C_INST_INT_IRQN);
     if (reset_result != ERR_OK) return reset_result;
     return result;
 }
@@ -89,9 +103,10 @@ int BSP_I2C_DeInit(void)
 
     if (!G_i2c_initialized) return ERR_NOT_INIT;
 
+    NVIC_DisableIRQ(OLEDI2C_INST_INT_IRQN);
     ret = reset_hardware();
     if (ret != ERR_OK) return ret;
-    NVIC_DisableIRQ(OLEDI2C_INST_INT_IRQN);
+    NVIC_ClearPendingIRQ(OLEDI2C_INST_INT_IRQN);
     DL_I2C_disableInterrupt(OLEDI2C_INST, BSP_I2C_ALL_INTERRUPTS);
     DL_I2C_disableController(OLEDI2C_INST);
     G_i2c_initialized = false;
@@ -115,26 +130,34 @@ int BSP_I2C_SelfTest(void)
     return ERR_OK;
 }
 
-int BSP_I2C_WriteAsync(uint8_t address, const uint8_t *data,
-                       uint16_t length)
+int BSP_I2C_WriteAsync(BSP_I2C_Owner_t owner, uint8_t address,
+                       const uint8_t *data, uint16_t length,
+                       uint16_t timeout_ms)
 {
     uint32_t status;
-
     if (data == NULL) return ERR_PARAM;
-    if ((address > BSP_I2C_MAX_ADDRESS) || (length == 0U) ||
-        (length > BSP_I2C_MAX_TRANSFER_SIZE)) return ERR_RANGE;
+    if ((owner >= BSP_I2C_OWNER_COUNT) ||
+        (address > BSP_I2C_MAX_ADDRESS) || (length == 0U) ||
+        (length > BSP_I2C_MAX_TRANSFER_SIZE) || (timeout_ms == 0U) ||
+        (timeout_ms > 65U)) {
+        return ERR_RANGE;
+    }
     if (!G_i2c_initialized) return ERR_NOT_INIT;
     if (G_i2c_state != BSP_I2C_STATE_IDLE) return ERR_BUSY;
 
     status = DL_I2C_getControllerStatus(OLEDI2C_INST);
     if ((status & DL_I2C_CONTROLLER_STATUS_ERROR) != 0U) return ERR_FAULT;
     if ((status & DL_I2C_CONTROLLER_STATUS_IDLE) == 0U) return ERR_BUSY;
+    G_i2c_started_us =
+        (uint16_t)DL_TimerG_getTimerCount(PROFILER_US_INST);
 
     DL_I2C_flushControllerTXFIFO(OLEDI2C_INST);
     G_i2c_tx_data = data;
     G_i2c_tx_length = length;
     G_i2c_tx_count = DL_I2C_fillControllerTXFIFO(
         OLEDI2C_INST, data, length);
+    G_i2c_owner = owner;
+    G_i2c_timeout_us = (uint16_t)(timeout_ms * 1000U);
     G_i2c_state = BSP_I2C_STATE_BUSY;
 
     if (G_i2c_tx_count < G_i2c_tx_length) {
@@ -146,14 +169,26 @@ int BSP_I2C_WriteAsync(uint8_t address, const uint8_t *data,
     return ERR_OK;
 }
 
-int BSP_I2C_GetResult(void)
+int BSP_I2C_GetResult(BSP_I2C_Owner_t owner)
 {
     BspI2C_State_t state;
+    uint16_t now_us;
+    int ret;
 
+    if (owner >= BSP_I2C_OWNER_COUNT) return ERR_RANGE;
     if (!G_i2c_initialized) return ERR_NOT_INIT;
+    if ((G_i2c_state != BSP_I2C_STATE_IDLE) &&
+        (owner != G_i2c_owner)) return ERR_BUSY;
 
     state = G_i2c_state;
-    if (state == BSP_I2C_STATE_BUSY) return ERR_BUSY;
+    if (state == BSP_I2C_STATE_BUSY) {
+        now_us = (uint16_t)DL_TimerG_getTimerCount(PROFILER_US_INST);
+        if ((uint16_t)(now_us - G_i2c_started_us) < G_i2c_timeout_us) {
+            return ERR_BUSY;
+        }
+        ret = BSP_I2C_Abort(owner);
+        return (ret == ERR_OK) ? ERR_TIMEOUT : ret;
+    }
     if (state == BSP_I2C_STATE_COMPLETE) {
         return consume_terminal_result(ERR_OK);
     }
@@ -166,15 +201,23 @@ int BSP_I2C_GetResult(void)
     return ERR_OK;
 }
 
-int BSP_I2C_Abort(void)
+int BSP_I2C_Abort(BSP_I2C_Owner_t owner)
 {
+    bool irq_enabled;
     int ret;
 
+    if (owner >= BSP_I2C_OWNER_COUNT) return ERR_RANGE;
     if (!G_i2c_initialized) return ERR_NOT_INIT;
+    if ((G_i2c_state != BSP_I2C_STATE_IDLE) &&
+        (owner != G_i2c_owner)) return ERR_BUSY;
 
+    irq_enabled = (NVIC_GetEnableIRQ(OLEDI2C_INST_INT_IRQN) != 0U);
+    NVIC_DisableIRQ(OLEDI2C_INST_INT_IRQN);
     ret = reset_hardware();
-    if (ret != ERR_OK) return ret;
-    return reset_context();
+    NVIC_ClearPendingIRQ(OLEDI2C_INST_INT_IRQN);
+    if (ret == ERR_OK) ret = reset_context();
+    if (irq_enabled) NVIC_EnableIRQ(OLEDI2C_INST_INT_IRQN);
+    return ret;
 }
 
 void BSP_I2C_IRQHandler(void)

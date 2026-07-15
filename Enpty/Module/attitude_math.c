@@ -37,12 +37,16 @@ int AttitudeMath_NormalizeQuaternion(Attitude_Quaternion_t *quaternion)
 int AttitudeMath_AlignFromAccel(const Attitude_Vector_t *accel_mg,
                                 Attitude_Quaternion_t *quaternion)
 {
-    float roll_rad;
-    float pitch_rad;
-    float half_roll;
-    float half_pitch;
     float horizontal_norm;
     float accel_norm;
+    float cos_roll;
+    float sin_roll;
+    float cos_pitch;
+    float sin_pitch;
+    float half_roll_cos;
+    float half_roll_sin;
+    float half_pitch_cos;
+    float half_pitch_sin;
 
     if ((accel_mg == NULL) || (quaternion == NULL)) {
         return ERR_PARAM;
@@ -54,15 +58,26 @@ int AttitudeMath_AlignFromAccel(const Attitude_Vector_t *accel_mg,
         return ERR_RANGE;
     }
     horizontal_norm = sqrtf((accel_mg->y * accel_mg->y)
-                            + (accel_mg->z * accel_mg->z));
-    roll_rad = atan2f(accel_mg->y, accel_mg->z);
-    pitch_rad = atan2f(-accel_mg->x, horizontal_norm);
-    half_roll = 0.5f * roll_rad;
-    half_pitch = 0.5f * pitch_rad;
-    quaternion->w = cosf(half_roll) * cosf(half_pitch);
-    quaternion->x = sinf(half_roll) * cosf(half_pitch);
-    quaternion->y = cosf(half_roll) * sinf(half_pitch);
-    quaternion->z = -sinf(half_roll) * sinf(half_pitch);
+                             + (accel_mg->z * accel_mg->z));
+    if (horizontal_norm < ATTITUDE_MATH_NORM_MIN) {
+        cos_roll = 1.0f;
+        sin_roll = 0.0f;
+    } else {
+        cos_roll = accel_mg->z / horizontal_norm;
+        sin_roll = accel_mg->y / horizontal_norm;
+    }
+    cos_pitch = horizontal_norm / accel_norm;
+    sin_pitch = -accel_mg->x / accel_norm;
+    half_roll_cos = sqrtf(fmaxf(0.0f, 0.5f * (1.0f + cos_roll)));
+    half_roll_sin = copysignf(
+        sqrtf(fmaxf(0.0f, 0.5f * (1.0f - cos_roll))), sin_roll);
+    half_pitch_cos = sqrtf(fmaxf(0.0f, 0.5f * (1.0f + cos_pitch)));
+    half_pitch_sin = copysignf(
+        sqrtf(fmaxf(0.0f, 0.5f * (1.0f - cos_pitch))), sin_pitch);
+    quaternion->w = half_roll_cos * half_pitch_cos;
+    quaternion->x = half_roll_sin * half_pitch_cos;
+    quaternion->y = half_roll_cos * half_pitch_sin;
+    quaternion->z = -half_roll_sin * half_pitch_sin;
     return AttitudeMath_NormalizeQuaternion(quaternion);
 }
 

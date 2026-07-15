@@ -14,7 +14,7 @@
  * @param   columns: output array of five column bytes
  * @retval  ERR_OK: glyph found
  * @retval  ERR_PARAM: columns is NULL
- * @retval  ERR_NOT_FOUND: unsupported character, blank glyph returned
+ * @retval  ERR_RANGE: unsupported character, blank glyph returned
  */
 int OledFont_GetGlyph(char character, uint8_t columns[5]);
 

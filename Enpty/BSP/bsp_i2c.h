@@ -21,6 +21,11 @@
 extern "C" {
 #endif
 
+typedef enum {
+    BSP_I2C_OWNER_OLED = 0,
+    BSP_I2C_OWNER_COUNT,
+} BSP_I2C_Owner_t;
+
 /**
  * @brief   Initialize the I2C BSP state and controller interrupt.
  * @retval  ERR_OK: initialized
@@ -56,8 +61,9 @@ int BSP_I2C_SelfTest(void);
  * @retval  ERR_BUSY: another transfer or bus activity is present
  * @retval  ERR_FAULT: controller reports an error
  */
-int BSP_I2C_WriteAsync(uint8_t address, const uint8_t *data,
-                       uint16_t length);
+int BSP_I2C_WriteAsync(BSP_I2C_Owner_t owner, uint8_t address,
+                       const uint8_t *data, uint16_t length,
+                       uint16_t timeout_ms);
 
 /**
  * @brief   Consume the current asynchronous transfer result.
@@ -67,14 +73,14 @@ int BSP_I2C_WriteAsync(uint8_t address, const uint8_t *data,
  * @retval  ERR_NACK: target did not acknowledge
  * @retval  ERR_FAULT: arbitration or controller fault
  */
-int BSP_I2C_GetResult(void);
+int BSP_I2C_GetResult(BSP_I2C_Owner_t owner);
 
 /**
  * @brief   Abort and clear the current transfer state.
  * @retval  ERR_OK: transfer state cleared
  * @retval  ERR_NOT_INIT: BSP was not initialized
  */
-int BSP_I2C_Abort(void);
+int BSP_I2C_Abort(BSP_I2C_Owner_t owner);
 
 /**
  * @brief   Handle the OLED I2C interrupt.

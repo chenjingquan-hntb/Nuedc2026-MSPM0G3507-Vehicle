@@ -13,6 +13,7 @@
 #include "BSP/bsp_line_sensor.h"
 #include "Config/config_errors.h"
 #include "Config/config_params.h"
+#include "System/sys_time.h"
 
 static const int16_t G_line_sensor_positions_0p1_mm[LINE_SENSOR_CHANNEL_COUNT] = {
     -420, -300, -180, -60, 60, 180, 300, 420,
@@ -23,8 +24,8 @@ static LineSensor_Calibration_t G_line_sensor_calibration;
 static uint32_t G_line_sensor_calibration_sum[LINE_SENSOR_CHANNEL_COUNT];
 static LineSensor_CalibrationState_t G_line_sensor_calibration_state;
 static uint16_t G_line_sensor_calibration_count;
-static uint16_t G_line_sensor_startup_wait_count;
-static uint16_t G_line_sensor_stale_count;
+static uint32_t G_line_sensor_initialized_ms;
+static uint32_t G_line_sensor_last_frame_ms;
 static bool G_line_sensor_background_ready;
 static bool G_line_sensor_line_ready;
 static bool G_line_sensor_calibration_valid;
@@ -278,6 +279,7 @@ static int update_sequence_diagnostics(uint32_t sequence, bool validate_order)
 
 int LineSensor_Init(void)
 {
+    uint32_t now_ms;
     uint8_t channel;
     int ret;
 
@@ -298,8 +300,10 @@ int LineSensor_Init(void)
     G_line_sensor_data.status = LINE_SENSOR_STATUS_CALIBRATION_INVALID;
     G_line_sensor_calibration_state = LINE_SENSOR_CAL_STATE_IDLE;
     G_line_sensor_calibration_count = 0U;
-    G_line_sensor_startup_wait_count = 0U;
-    G_line_sensor_stale_count = 0U;
+    ret = SysTime_GetMs(&now_ms);
+    if (ret != ERR_OK) return ret;
+    G_line_sensor_initialized_ms = now_ms;
+    G_line_sensor_last_frame_ms = now_ms;
     G_line_sensor_background_ready = false;
     G_line_sensor_line_ready = false;
     G_line_sensor_calibration_valid = false;
@@ -340,16 +344,16 @@ int LineSensor_SelfTest(void)
 int LineSensor_Service(void)
 {
     BSP_LineSensor_Frame_t frame;
+    uint32_t now_ms;
     int ret;
 
     if (!G_line_sensor_initialized) return ERR_NOT_INIT;
+    ret = SysTime_GetMs(&now_ms);
+    if (ret != ERR_OK) return ret;
     ret = BSP_LineSensor_GetFrame(&frame);
     if ((ret == ERR_BUSY) && !G_line_sensor_frame_received) {
-        if (G_line_sensor_startup_wait_count < UINT16_MAX) {
-            G_line_sensor_startup_wait_count++;
-        }
-        if (G_line_sensor_startup_wait_count >=
-            LINE_SENSOR_STARTUP_SERVICE_LIMIT) {
+        if ((now_ms - G_line_sensor_initialized_ms) >=
+            LINE_SENSOR_STARTUP_TIMEOUT_MS) {
             G_line_sensor_data.status = LINE_SENSOR_STATUS_HARDWARE_FAULT;
             return ERR_TIMEOUT;
         }
@@ -357,15 +361,14 @@ int LineSensor_Service(void)
     }
     if (ret != ERR_OK) return ret;
     if (frame.sequence == G_line_sensor_data.sequence) {
-        if (G_line_sensor_stale_count < UINT16_MAX) G_line_sensor_stale_count++;
-        if (G_line_sensor_stale_count >= LINE_SENSOR_STALE_SERVICE_LIMIT) {
+        if ((now_ms - G_line_sensor_last_frame_ms) >=
+            LINE_SENSOR_STALE_TIMEOUT_MS) {
             G_line_sensor_data.status = LINE_SENSOR_STATUS_STALE;
             return ERR_TIMEOUT;
         }
         return ERR_BUSY;
     }
-    G_line_sensor_startup_wait_count = 0U;
-    G_line_sensor_stale_count = 0U;
+    G_line_sensor_last_frame_ms = now_ms;
     ret = update_sequence_diagnostics(frame.sequence, false);
     if (ret != ERR_OK) return ret;
     return process_frame(frame.raw, frame.sequence, frame.fault_flags);
@@ -443,6 +446,7 @@ int LineSensor_GetCalibration(LineSensor_Calibration_t *calibration)
 int LineSensor_ProcessRaw(const uint16_t raw[LINE_SENSOR_CHANNEL_COUNT],
                           uint32_t sequence)
 {
+    uint32_t now_ms;
     uint8_t channel;
     int ret;
 
@@ -453,6 +457,8 @@ int LineSensor_ProcessRaw(const uint16_t raw[LINE_SENSOR_CHANNEL_COUNT],
     }
     ret = update_sequence_diagnostics(sequence, true);
     if (ret != ERR_OK) return ret;
-    G_line_sensor_stale_count = 0U;
+    ret = SysTime_GetMs(&now_ms);
+    if (ret != ERR_OK) return ret;
+    G_line_sensor_last_frame_ms = now_ms;
     return process_frame(raw, sequence, 0U);
 }

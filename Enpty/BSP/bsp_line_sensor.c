@@ -15,6 +15,8 @@
 
 static volatile uint16_t G_line_sensor_frames[2U][BSP_LINE_SENSOR_CHANNEL_COUNT];
 static volatile uint32_t G_line_sensor_frame_faults[2U];
+static volatile uint32_t G_line_sensor_frame_versions[2U];
+static volatile uint32_t G_line_sensor_frame_sequences[2U];
 static volatile uint32_t G_line_sensor_sequence;
 static volatile uint8_t G_line_sensor_channel;
 static volatile uint8_t G_line_sensor_capture_index;
@@ -62,6 +64,8 @@ static int reset_context(void)
             G_line_sensor_frames[buffer][channel] = 0U;
         }
         G_line_sensor_frame_faults[buffer] = 0U;
+        G_line_sensor_frame_versions[buffer] = 0U;
+        G_line_sensor_frame_sequences[buffer] = 0U;
     }
     G_line_sensor_sequence = 0U;
     G_line_sensor_channel = 0U;
@@ -79,20 +83,26 @@ static int reset_context(void)
  */
 static int copy_committed_frame(BSP_LineSensor_Frame_t *frame)
 {
-    bool irq_enabled;
     uint8_t committed_index;
     uint8_t channel;
+    uint8_t attempt;
+    uint32_t version_before;
+    uint32_t version_after;
 
-    irq_enabled = (NVIC_GetEnableIRQ(LINE_SENSOR_ADC_INST_INT_IRQN) != 0U);
-    if (irq_enabled) NVIC_DisableIRQ(LINE_SENSOR_ADC_INST_INT_IRQN);
-    committed_index = G_line_sensor_committed_index;
-    for (channel = 0U; channel < BSP_LINE_SENSOR_CHANNEL_COUNT; channel++) {
-        frame->raw[channel] = G_line_sensor_frames[committed_index][channel];
+    for (attempt = 0U; attempt < 3U; attempt++) {
+        committed_index = G_line_sensor_committed_index;
+        version_before = G_line_sensor_frame_versions[committed_index];
+        if ((version_before & 1U) != 0U) continue;
+        for (channel = 0U; channel < BSP_LINE_SENSOR_CHANNEL_COUNT; channel++) {
+            frame->raw[channel] = G_line_sensor_frames[committed_index][channel];
+        }
+        frame->sequence = G_line_sensor_frame_sequences[committed_index];
+        frame->fault_flags = G_line_sensor_frame_faults[committed_index];
+        version_after = G_line_sensor_frame_versions[committed_index];
+        if ((version_before == version_after) &&
+            ((version_after & 1U) == 0U)) return ERR_OK;
     }
-    frame->sequence = G_line_sensor_sequence;
-    frame->fault_flags = G_line_sensor_frame_faults[committed_index];
-    if (irq_enabled) NVIC_EnableIRQ(LINE_SENSOR_ADC_INST_INT_IRQN);
-    return ERR_OK;
+    return ERR_BUSY;
 }
 
 /**
@@ -102,10 +112,13 @@ static int copy_committed_frame(BSP_LineSensor_Frame_t *frame)
  */
 static int commit_frame(void)
 {
+    G_line_sensor_sequence++;
+    G_line_sensor_frame_sequences[G_line_sensor_capture_index] =
+        G_line_sensor_sequence;
+    G_line_sensor_frame_versions[G_line_sensor_capture_index]++;
     G_line_sensor_committed_index = G_line_sensor_capture_index;
     G_line_sensor_capture_index ^= 1U;
     G_line_sensor_frame_faults[G_line_sensor_capture_index] = 0U;
-    G_line_sensor_sequence++;
     G_line_sensor_frame_ready = true;
     return ERR_OK;
 }
@@ -169,6 +182,9 @@ void BSP_LineSensor_IRQHandler(void)
 
     interrupt_index = DL_ADC12_getPendingInterrupt(LINE_SENSOR_ADC_INST);
     if (interrupt_index == DL_ADC12_IIDX_MEM0_RESULT_LOADED) {
+        if (G_line_sensor_channel == 0U) {
+            G_line_sensor_frame_versions[G_line_sensor_capture_index]++;
+        }
         G_line_sensor_frames[G_line_sensor_capture_index]
                             [G_line_sensor_channel] =
             DL_ADC12_getMemResult(LINE_SENSOR_ADC_INST,

@@ -6,9 +6,10 @@
  *
  * @依赖层:   BSP (bsp_uart)
  * @被依赖层: App, Module, BSP (全工程)
- * @硬件资源: UART0 (PA0=TX, PA1=RX), 115200 8N1
+ * @硬件资源: UART0 (PA10=TX, PA11=RX), 115200 8N1, DMA_CH0/1
  *
  * @note     Debug_Log() 是工程唯一的格式化输出通道，替代 printf/sprintf
+ * @note     All APIs enqueue one bounded frame and never wait for UART hardware.
  * @note     Debug_SendFloat() 使用 VOFA+ JustFloat 协议，用于上位机可视化
  * @warning  禁止在 ISR 中调用任何 Debug_* 函数
  * @warning  LOG_FATAL 后调用方应进入安全模式

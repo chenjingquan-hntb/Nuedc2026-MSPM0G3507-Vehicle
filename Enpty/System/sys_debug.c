@@ -33,8 +33,7 @@ int Debug_Init(void)
     if (ret != ERR_OK) {
         return ret;
     }
-    BSP_UART_SendString("\r\n=== Nuedc2026 Debug Console ===\r\n");
-    return ERR_OK;
+    return BSP_UART_SendString("\r\n=== Nuedc2026 Debug Console ===\r\n");
 }
 
 int Debug_DeInit(void)
@@ -56,13 +55,14 @@ int Debug_Log(Log_Level_t level, const char *tag, const char *fmt, ...)
     if (fmt == NULL) {
         return ERR_PARAM;
     }
+    if ((level < LOG_DEBUG) || (level > LOG_FATAL)) return ERR_RANGE;
 
     char    buf[DEBUG_LOG_BUF_SIZE];
     char   *p      = buf;
     size_t  remain = DEBUG_LOG_BUF_SIZE;
     int     written;
 
-    char lc = (level <= LOG_FATAL) ? k_level_char[level] : '?';
+    char lc = k_level_char[level];
     written = snprintf(p, remain, "[%c] %s: ", lc,
                        (tag != NULL) ? tag : "?");
     if (written < 0) return ERR_FAULT;
@@ -133,12 +133,12 @@ int Debug_Printf(const char *fmt, ...)
 
 int Debug_SendFloat(const float *data, uint8_t count)
 {
-    if (data == NULL || count == 0) {
+    uint16_t length;
+
+    if (data == NULL) {
         return ERR_PARAM;
     }
-
-    for (uint8_t i = 0; i < count; i++) {
-        BSP_UART_SendBuffer((const uint8_t *)&data[i], sizeof(float));
-    }
-    return ERR_OK;
+    if ((count == 0U) || (count > 32U)) return ERR_RANGE;
+    length = (uint16_t)(count * sizeof(float));
+    return BSP_UART_SendBuffer((const uint8_t *)data, length);
 }

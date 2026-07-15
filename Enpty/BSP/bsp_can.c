@@ -61,7 +61,6 @@ static int update_protocol_status(void)
     G_can_status.bus_off = (protocol_status.busOffStatus != 0U);
     G_can_status.error_passive = (protocol_status.errPassive != 0U);
     G_can_status.warning = (protocol_status.warningStatus != 0U);
-    if (G_can_status.bus_off) return ERR_COMM_LOST;
     return ERR_OK;
 }
 
@@ -167,7 +166,7 @@ static int begin_bus_off_recovery(void)
     }
     G_can_tx_active_mask = 0U;
     DL_MCAN_setOpMode(CAN0_INST, DL_MCAN_OPERATION_MODE_NORMAL);
-    return ERR_COMM_LOST;
+    return ERR_OK;
 }
 
 static int service_recovery(void)
@@ -178,7 +177,7 @@ static int service_recovery(void)
     if (G_can_status.recovering) {
         if (DL_MCAN_getOpMode(CAN0_INST) != DL_MCAN_OPERATION_MODE_NORMAL) {
             DL_MCAN_setOpMode(CAN0_INST, DL_MCAN_OPERATION_MODE_NORMAL);
-            return ERR_COMM_LOST;
+            return ERR_OK;
         }
         G_can_status.recovering = false;
         G_can_status.recovered_count++;
@@ -279,7 +278,7 @@ int BSP_CAN_Receive(BSP_CAN_Frame_t *frame)
 {
     if (frame == NULL) return ERR_PARAM;
     if (!G_can_initialized) return ERR_NOT_INIT;
-    if (G_can_rx_queue.count == 0U) return ERR_NOT_FOUND;
+    if (G_can_rx_queue.count == 0U) return ERR_BUSY;
 
     *frame = G_can_rx_queue.frames[G_can_rx_queue.read_index];
     G_can_rx_queue.read_index =

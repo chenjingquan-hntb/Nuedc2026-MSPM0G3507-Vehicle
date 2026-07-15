@@ -69,6 +69,15 @@
 /* Classic CAN deferred interrupt service timing */
 #define CAN_SERVICE_PERIOD_MS               1U
 
+/* Cooperative runtime health deadlines */
+#define APP_HEALTH_SERVICE_PERIOD_MS        10U
+#define APP_HEALTH_STARTUP_GRACE_MS         100U
+#define APP_HEALTH_IMU_TIMEOUT_MS           10U
+#define APP_HEALTH_LINE_TIMEOUT_MS          10U
+#define APP_HEALTH_SCHEDULER_TIMEOUT_MS     20U
+#define APP_HEALTH_UART_TIMEOUT_MS          100U
+#define APP_HEALTH_CAN_TIMEOUT_MS           20U
+
 /* Ganwei 8-channel line sensor processing */
 #define LINE_SENSOR_SERVICE_PERIOD_MS           1U
 #define LINE_SENSOR_ADC_MAX_VALUE               4095U
@@ -77,8 +86,8 @@
 #define LINE_SENSOR_LINE_OFF_THRESHOLD          333U
 #define LINE_SENSOR_MIN_TOTAL_NORMALIZED        300U
 #define LINE_SENSOR_WIDE_ACTIVE_COUNT           5U
-#define LINE_SENSOR_STARTUP_SERVICE_LIMIT       10U
-#define LINE_SENSOR_STALE_SERVICE_LIMIT         10U
+#define LINE_SENSOR_STARTUP_TIMEOUT_MS          10U
+#define LINE_SENSOR_STALE_TIMEOUT_MS            10U
 #define LINE_SENSOR_CALIBRATION_SAMPLE_COUNT    64U
 #define LINE_SENSOR_CALIBRATION_MIN_SPAN        64U
 #define LINE_SENSOR_CALIBRATION_REPORT_PERIOD_MS 50U

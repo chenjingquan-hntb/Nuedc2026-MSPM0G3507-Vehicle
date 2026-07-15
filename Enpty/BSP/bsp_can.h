@@ -75,7 +75,7 @@ int BSP_CAN_SendAsync(const BSP_CAN_Frame_t *frame);
  * @retval ERR_OK One frame returned.
  * @retval ERR_PARAM frame is NULL.
  * @retval ERR_NOT_INIT CAN BSP is not initialized.
- * @retval ERR_NOT_FOUND No frame is available.
+ * @retval ERR_BUSY No frame is available.
  */
 int BSP_CAN_Receive(BSP_CAN_Frame_t *frame);
 

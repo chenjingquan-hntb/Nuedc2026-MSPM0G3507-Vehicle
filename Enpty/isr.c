@@ -6,7 +6,25 @@
 #include "BSP/bsp_i2c.h"
 #include "BSP/bsp_can.h"
 #include "BSP/bsp_line_sensor.h"
+#include "BSP/bsp_spi.h"
+#include "BSP/bsp_uart.h"
+#include "System/sys_tick.h"
 #include "ti_msp_dl_config.h"
+
+void TIMG12_IRQHandler(void)
+{
+    AppTick_IRQHandler();
+}
+
+void DEBUG_UART_INST_IRQHandler(void)
+{
+    BSP_UART_IRQHandler();
+}
+
+void BMI088SPI_INST_IRQHandler(void)
+{
+    BSP_SPI_IRQHandler();
+}
 
 void OLEDI2C_INST_IRQHandler(void)
 {
