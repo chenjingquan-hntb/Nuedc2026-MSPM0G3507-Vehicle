@@ -35,6 +35,7 @@ typedef struct {
     Attitude_Vector_t gyro_dps;
     float temperature_c;
     float dt_s;
+    uint32_t timestamp_ms;
 } Attitude_Sample_t;
 
 /** body 到 world 的单位四元数 */

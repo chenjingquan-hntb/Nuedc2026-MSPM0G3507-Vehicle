@@ -7,6 +7,7 @@
 #include "Config/config_params.h"
 #if (APP_ACTIVE_PROFILE == APP_PROFILE_GIMBAL)
 #include "app_gimbal_runtime.h"
+#include "app_gimbal_imu.h"
 #include "app_gimbal_runtime_services.h"
 #include "app_gimbal_vision.h"
 #include <stddef.h>
@@ -42,9 +43,6 @@
 #endif
 static AppGimbal_RuntimeStatus_t G_gimbal_runtime_status;
 static AppGimbal_Snapshot_t G_gimbal_runtime_snapshot;
-static Imu_Vec3_t G_gimbal_runtime_accel;
-static Imu_Vec3_t G_gimbal_runtime_gyro;
-static float G_gimbal_runtime_temperature_c;
 static bool G_gimbal_runtime_emergency_published;
 static uint32_t G_gimbal_runtime_motor_command_ms;
 static int record_first_error(int result, int *first_error)
@@ -140,61 +138,10 @@ static int imu_service_task(void)
     if ((ret != ERR_OK) && (ret != ERR_BUSY)) return ret;
     return ERR_OK;
 }
-static int update_attitude(void)
-{
-    const float k_seconds_per_ms = 0.001f;
-    Attitude_Sample_t sample;
-    sample.accel_mg.x = G_gimbal_runtime_accel.x;
-    sample.accel_mg.y = G_gimbal_runtime_accel.y;
-    sample.accel_mg.z = G_gimbal_runtime_accel.z;
-    sample.gyro_dps.x = G_gimbal_runtime_gyro.x;
-    sample.gyro_dps.y = G_gimbal_runtime_gyro.y;
-    sample.gyro_dps.z = G_gimbal_runtime_gyro.z;
-    sample.temperature_c = G_gimbal_runtime_temperature_c;
-    sample.dt_s = (float)ATTITUDE_UPDATE_PERIOD_MS * k_seconds_per_ms;
-    return Attitude_Update(&sample);
-}
-static int update_gimbal_snapshot(uint32_t sequence)
-{
-    Attitude_Status_t status;
-    uint32_t now_ms;
-    int ret = Attitude_GetStatus(&status);
-    if (ret != ERR_OK) return ret;
-    G_gimbal_runtime_status.imu_ready = status.ready;
-    G_gimbal_runtime_snapshot.attitude_ready = status.ready;
-    G_gimbal_runtime_snapshot.imu_sequence = sequence;
-    if (status.ready) {
-        ret = Attitude_GetEuler(&G_gimbal_runtime_snapshot.attitude_deg);
-        if (ret != ERR_OK) return ret;
-        ret = Attitude_GetAngularRate(
-            &G_gimbal_runtime_snapshot.angular_rate_dps);
-        if (ret != ERR_OK) return ret;
-    }
-    ret = SysTime_GetMs(&now_ms);
-    if (ret != ERR_OK) return ret;
-    G_gimbal_runtime_snapshot.timestamp_ms = now_ms;
-    return ERR_OK;
-}
 static int imu_read_task(void)
 {
-    Imu_Sample_t sample;
-    int ret = Imu_GetSample(&sample);
-    if (ret == ERR_BUSY) return ERR_OK;
-    if (ret != ERR_OK) return ret;
-    if (sample.sequence == G_gimbal_runtime_snapshot.imu_sequence) {
-        return ERR_OK;
-    }
-    G_gimbal_runtime_accel = sample.accel_mg;
-    G_gimbal_runtime_gyro = sample.gyro_dps;
-    if (!sample.temperature_valid) {
-        return AppHealth_Heartbeat(APP_HEALTH_COMPONENT_IMU);
-    }
-    G_gimbal_runtime_temperature_c = sample.temperature_c;
-    ret = update_attitude();
-    if (ret != ERR_OK) return ret;
-    ret = update_gimbal_snapshot(sample.sequence);
-    if (ret != ERR_OK) return ret;
-    return AppHealth_Heartbeat(APP_HEALTH_COMPONENT_IMU);
+    return AppGimbalImu_Service(&G_gimbal_runtime_snapshot,
+                                &G_gimbal_runtime_status.imu_ready);
 }
 static int imu_temperature_task(void)
 {

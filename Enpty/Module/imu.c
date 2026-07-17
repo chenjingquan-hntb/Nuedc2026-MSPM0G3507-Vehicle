@@ -52,6 +52,7 @@ typedef enum {
     IMU_STATE_ACCEL_START,
     IMU_STATE_ACCEL_WAIT,
     IMU_STATE_GYRO_WAIT,
+    IMU_STATE_SAMPLE_COMMIT,
     IMU_STATE_TEMP_MSB_START,
     IMU_STATE_TEMP_MSB_WAIT,
     IMU_STATE_TEMP_LSB_WAIT,
@@ -272,6 +273,23 @@ static int start_accel_or_temperature(void)
     return (ret == ERR_OK) ? ERR_BUSY : ret;
 }
 
+/** @brief Publish one complete six-axis sample with a coherent timestamp. */
+static int commit_sample(void)
+{
+    SysTime_Stamp_t stamp;
+    int ret = SysTime_GetStamp(&stamp);
+
+    if (ret != ERR_OK) return ret;
+    G_imu_sample.timestamp_ms = stamp.time_ms;
+    G_imu_sample.timestamp_counter_us = stamp.counter_us;
+    G_imu_sample.sequence++;
+    G_imu_status.sample_sequence = G_imu_sample.sequence;
+    G_imu_state = IMU_STATE_ACCEL_START;
+    ret = start_accel_or_temperature();
+    if (ret != ERR_BUSY) return ret;
+    return ERR_OK;
+}
+
 static int service_sample(void)
 {
     int ret;
@@ -279,6 +297,7 @@ static int service_sample(void)
     if (G_imu_state == IMU_STATE_ACCEL_START) {
         return start_accel_or_temperature();
     }
+    if (G_imu_state == IMU_STATE_SAMPLE_COMMIT) return commit_sample();
     if (G_imu_state == IMU_STATE_ACCEL_WAIT) {
         ret = transfer_result();
         if (ret != ERR_OK) return ret;
@@ -295,12 +314,8 @@ static int service_sample(void)
     ret = convert_vector(&G_imu_rx[1], k_gyro_scale[BMI088_GYRO_RANGE],
                          &G_imu_sample.gyro_dps);
     if (ret != ERR_OK) return ret;
-    G_imu_sample.sequence++;
-    G_imu_status.sample_sequence = G_imu_sample.sequence;
-    G_imu_state = IMU_STATE_ACCEL_START;
-    ret = start_accel_or_temperature();
-    if (ret != ERR_BUSY) return ret;
-    return ERR_OK;
+    G_imu_state = IMU_STATE_SAMPLE_COMMIT;
+    return commit_sample();
 }
 
 static int service_temperature(void)

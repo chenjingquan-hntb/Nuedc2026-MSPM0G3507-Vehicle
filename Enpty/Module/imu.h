@@ -41,6 +41,8 @@ typedef struct {
     Imu_Vec3_t gyro_dps;
     float temperature_c;
     uint32_t sequence;
+    uint32_t timestamp_ms;
+    uint16_t timestamp_counter_us;
     bool temperature_valid;
 } Imu_Sample_t;
 

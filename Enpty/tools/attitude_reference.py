@@ -260,7 +260,9 @@ class AttitudeReference:
         self, accel_mg: list[float], gyro_dps: list[float], temperature_c: float,
         dt_s: float, weight: float
     ) -> None:
-        if weight < ACCEL_TRUST_MIN or vector_norm(gyro_dps) > CALIBRATION_GYRO_MAX_DPS:
+        motion_forced = self.profile == PROFILE_GIMBAL and self.motion_expected
+        if (motion_forced or weight < ACCEL_TRUST_MIN
+                or vector_norm(gyro_dps) > CALIBRATION_GYRO_MAX_DPS):
             self.accel_sum = [0.0, 0.0, 0.0]
             self.gyro_sum = [0.0, 0.0, 0.0]
             self.temperature_sum = 0.0
@@ -614,8 +616,14 @@ def run_self_tests() -> dict[str, dict[str, float]]:
     gimbal_bias = [0.25, -0.18, 0.35]
     for _index in range(round(CALIBRATION_TIME_S / 0.002)):
         gimbal_filter.update([0.0, 0.0, GRAVITY_MG], gimbal_bias, 0.002)
+    if gimbal_filter.ready or gimbal_filter.calibration_samples != 0:
+        raise AssertionError("gimbal calibration ignored the motion gate")
+    gimbal_filter.set_motion_expected(False)
+    for _index in range(round(CALIBRATION_TIME_S / 0.002)):
+        gimbal_filter.update([0.0, 0.0, GRAVITY_MG], gimbal_bias, 0.002)
     if not gimbal_filter.ready:
         raise AssertionError("gimbal profile calibration did not complete")
+    gimbal_filter.set_motion_expected(True)
     bias_before_motion = list(gimbal_filter.bias)
     slow_rate_dps = 0.5
     motion_duration_s = 4.0
@@ -639,6 +647,36 @@ def run_self_tests() -> dict[str, dict[str, float]]:
         raise AssertionError(f"gimbal slow motion was suppressed: {gimbal_yaw}")
     if bias_change > 1.0e-6 or rate_error > 1.0e-6:
         raise AssertionError(f"gimbal motion gate failed: {results['gimbal_slow_motion']}")
+
+    timing_pattern_us = [1500, 2500, 2000, 2400]
+    counter_us = 65000
+    previous_us = counter_us
+    rate_dps = 120.0
+    actual_angle_deg = 0.0
+    fixed_angle_deg = 0.0
+    truth_angle_deg = 0.0
+    wrap_count = 0
+    for delta_us in timing_pattern_us * 100:
+        next_counter_us = (counter_us + delta_us) & 0xFFFF
+        if next_counter_us < counter_us:
+            wrap_count += 1
+        counter_us = next_counter_us
+        measured_us = (counter_us - previous_us) & 0xFFFF
+        previous_us = counter_us
+        if measured_us != delta_us:
+            raise AssertionError("16-bit timestamp wrap calculation failed")
+        actual_angle_deg += rate_dps * measured_us * 1.0e-6
+        fixed_angle_deg += rate_dps * 0.002
+        truth_angle_deg += rate_dps * delta_us * 1.0e-6
+    actual_error_deg = abs(actual_angle_deg - truth_angle_deg)
+    fixed_error_deg = abs(fixed_angle_deg - truth_angle_deg)
+    results["variable_dt_timing"] = {
+        "actual_dt_error_deg": actual_error_deg,
+        "fixed_2ms_error_deg": fixed_error_deg,
+        "counter_wrap_count": float(wrap_count),
+    }
+    if actual_error_deg > 1.0e-9 or fixed_error_deg < 1.0:
+        raise AssertionError(f"variable dt regression failed: {results['variable_dt_timing']}")
     return results
 
 

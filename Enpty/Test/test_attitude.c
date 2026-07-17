@@ -30,13 +30,47 @@ static int calibrate_attitude(void)
         .dt_s = TEST_ATTITUDE_DT_S,
     };
     uint16_t index;
-    int ret = ERR_OK;
+    int ret = Attitude_SetMotionExpected(false);
 
+    if (ret != ERR_OK) return ret;
     for (index = 0U; index < TEST_ATTITUDE_CALIBRATION_SAMPLES; index++) {
         ret = Attitude_Update(&sample);
         if (ret != ERR_OK) return ret;
     }
     return ERR_OK;
+}
+
+/** @brief Verify gimbal calibration waits for an explicit stationary gate. */
+static int test_calibration_motion_gate(void)
+{
+#if (ATTITUDE_ACTIVE_PROFILE == ATTITUDE_PROFILE_GIMBAL)
+    Attitude_Sample_t sample = {
+        .accel_mg = {0.0f, 0.0f, 1000.0f},
+        .gyro_dps = {0.25f, -0.18f, 0.35f},
+        .temperature_c = 25.0f,
+        .dt_s = TEST_ATTITUDE_DT_S,
+    };
+    Attitude_Status_t status;
+    uint16_t index;
+    int ret = Attitude_Init();
+
+    if (ret != ERR_OK) return ret;
+    for (index = 0U; index < TEST_ATTITUDE_CALIBRATION_SAMPLES; index++) {
+        ret = Attitude_Update(&sample);
+        if (ret != ERR_OK) return ret;
+    }
+    ret = Attitude_GetStatus(&status);
+    if (ret != ERR_OK) return ret;
+    if (status.ready || (status.calibration_progress != 0.0f)) return ERR_FAULT;
+    ret = calibrate_attitude();
+    if (ret != ERR_OK) return ret;
+    ret = Attitude_GetStatus(&status);
+    if (ret != ERR_OK) return ret;
+    (void)Attitude_DeInit();
+    return status.ready ? ERR_OK : ERR_FAULT;
+#else
+    return ERR_OK;
+#endif
 }
 
 /** @brief 比较浮点结果，容差仅覆盖单精度舍入。 */
@@ -157,6 +191,7 @@ int Test_Attitude_RunAll(void)
     int ret = test_entry_checks();
 
     if (ret == ERR_OK) ret = test_profile_status();
+    if (ret == ERR_OK) ret = test_calibration_motion_gate();
     if (ret == ERR_OK) ret = test_corrected_rate();
     if (ret == ERR_OK) ret = test_gimbal_slow_motion();
     return ret;

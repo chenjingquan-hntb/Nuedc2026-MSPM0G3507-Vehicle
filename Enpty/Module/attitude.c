@@ -7,6 +7,7 @@
 #include <math.h>
 #include <stddef.h>
 #include "attitude.h"
+#include "attitude_calibration.h"
 #include "attitude_math.h"
 #include "attitude_profile.h"
 #include "attitude_temperature.h"
@@ -25,14 +26,10 @@ typedef struct {
     Attitude_Vector_t gyro_bias_dps;
     Attitude_Vector_t gyro_motion_dps;
     Attitude_Vector_t pending_rotation_rad;
-    Attitude_Vector_t accel_sum_mg;
-    Attitude_Vector_t gyro_sum_dps;
+    AttitudeCalibration_State_t calibration;
     AttitudeTemperature_Model_t temperature_model;
-    float temperature_sum_c;
     float last_temperature_c;
-    float calibration_elapsed_s;
     float stationary_confidence;
-    uint32_t calibration_sample_count;
     uint32_t accel_reject_count;
 } Attitude_State_t;
 /** 单帧内部计算结果，减少状态函数参数数量。 */
@@ -49,7 +46,7 @@ static int reset_runtime_state(void)
 {
     G_attitude_state = (Attitude_State_t){0};
     G_attitude_state.quaternion.w = 1.0f;
-    return ERR_OK;
+    return AttitudeCalibration_Init(&G_attitude_state.calibration);
 }
 /** @brief 校验一帧输入，防止非有限值污染持久状态。 */
 static int validate_sample(const Attitude_Sample_t *sample)
@@ -92,74 +89,41 @@ static int update_motion_filter(const Attitude_Sample_t *sample)
     motion->z += alpha * (sample->gyro_dps.z - motion->z);
     return ERR_OK;
 }
-/** @brief 丢弃被运动打断的上电静止校准窗口。 */
-static int clear_calibration_window(void)
+/** @brief Commit one completed startup calibration window. */
+static int complete_calibration(const AttitudeCalibration_Result_t *result)
 {
-    G_attitude_state.accel_sum_mg = (Attitude_Vector_t){0};
-    G_attitude_state.gyro_sum_dps = (Attitude_Vector_t){0};
-    G_attitude_state.temperature_sum_c = 0.0f;
-    G_attitude_state.calibration_elapsed_s = 0.0f;
-    G_attitude_state.calibration_sample_count = 0U;
-    return ERR_OK;
-}
-/** @brief 累积上电静止样本，完成初始重力对准和 gyro bias。 */
-static int update_calibration(const Attitude_Sample_t *sample,
-                              float accel_weight)
-{
-    float gyro_norm;
-    float inverse_count;
     int ret;
 
-    if (sample == NULL) {
-        return ERR_PARAM;
-    }
-    ret = AttitudeMath_CalculateVectorNorm(&sample->gyro_dps, &gyro_norm);
-    if (ret != ERR_OK) {
-        return ret;
-    }
-    if ((accel_weight < ATTITUDE_ACCEL_TRUST_MIN)
-        || (gyro_norm > ATTITUDE_CALIBRATION_GYRO_MAX_DPS)) {
-        return clear_calibration_window();
-    }
-
-    G_attitude_state.accel_sum_mg.x += sample->accel_mg.x;
-    G_attitude_state.accel_sum_mg.y += sample->accel_mg.y;
-    G_attitude_state.accel_sum_mg.z += sample->accel_mg.z;
-    G_attitude_state.gyro_sum_dps.x += sample->gyro_dps.x;
-    G_attitude_state.gyro_sum_dps.y += sample->gyro_dps.y;
-    G_attitude_state.gyro_sum_dps.z += sample->gyro_dps.z;
-    G_attitude_state.temperature_sum_c += sample->temperature_c;
-    G_attitude_state.calibration_elapsed_s += sample->dt_s;
-    G_attitude_state.calibration_sample_count++;
-
-    if ((G_attitude_state.calibration_elapsed_s + (0.5f * sample->dt_s))
-        < ATTITUDE_CALIBRATION_TIME_S) {
-        return ERR_OK;
-    }
-    inverse_count = 1.0f / (float)G_attitude_state.calibration_sample_count;
-    G_attitude_state.gyro_bias_dps.x = G_attitude_state.gyro_sum_dps.x * inverse_count;
-    G_attitude_state.gyro_bias_dps.y = G_attitude_state.gyro_sum_dps.y * inverse_count;
-    G_attitude_state.gyro_bias_dps.z = G_attitude_state.gyro_sum_dps.z * inverse_count;
-    G_attitude_state.accel_sum_mg.x *= inverse_count;
-    G_attitude_state.accel_sum_mg.y *= inverse_count;
-    G_attitude_state.accel_sum_mg.z *= inverse_count;
-    G_attitude_state.last_temperature_c = G_attitude_state.temperature_sum_c
-                                          * inverse_count;
-    ret = AttitudeMath_AlignFromAccel(&G_attitude_state.accel_sum_mg,
+    if (result == NULL) return ERR_PARAM;
+    G_attitude_state.gyro_bias_dps = result->gyro_bias_dps;
+    G_attitude_state.last_temperature_c = result->temperature_mean_c;
+    ret = AttitudeMath_AlignFromAccel(&result->accel_mean_mg,
                                       &G_attitude_state.quaternion);
-    if (ret != ERR_OK) {
-        return ret;
-    }
+    if (ret != ERR_OK) return ret;
     ret = AttitudeTemperature_Init(&G_attitude_state.temperature_model,
-        G_attitude_state.last_temperature_c,
-        &G_attitude_state.gyro_bias_dps);
-    if (ret != ERR_OK) {
-        return ret;
-    }
+        result->temperature_mean_c, &result->gyro_bias_dps);
+    if (ret != ERR_OK) return ret;
     G_attitude_state.ready = true;
     G_attitude_state.stationary = true;
     G_attitude_state.stationary_confidence = 1.0f;
     return ERR_OK;
+}
+
+/** @brief Gate and accumulate the startup stationary calibration. */
+static int update_calibration(const Attitude_Sample_t *sample,
+                               float accel_weight)
+{
+    AttitudeCalibration_Result_t result;
+    bool motion_expected;
+    int ret;
+
+    if (sample == NULL) return ERR_PARAM;
+    ret = AttitudeProfile_IsMotionForced(&motion_expected);
+    if (ret != ERR_OK) return ret;
+    ret = AttitudeCalibration_Update(&G_attitude_state.calibration, sample,
+        accel_weight, motion_expected, &result);
+    if (ret != ERR_OK) return ret;
+    return result.complete ? complete_calibration(&result) : ERR_OK;
 }
 /** @brief 用传感器候选状态推进带迟滞的静止置信度。 */
 static int update_stationary_confidence(const Attitude_Sample_t *sample,
@@ -465,6 +429,7 @@ int Attitude_GetGyroBias(Attitude_Vector_t *bias_dps)
 }
 int Attitude_GetStatus(Attitude_Status_t *status)
 {
+    float calibration_progress;
     int ret;
 
     if (status == NULL) {
@@ -476,6 +441,9 @@ int Attitude_GetStatus(Attitude_Status_t *status)
     ret = AttitudeProfile_GetStatus(&status->motion_expected,
         &status->active_profile);
     if (ret != ERR_OK) return ret;
+    ret = AttitudeCalibration_GetProgress(&G_attitude_state.calibration,
+                                          &calibration_progress);
+    if (ret != ERR_OK) return ret;
     status->ready = G_attitude_state.ready;
     status->stationary = G_attitude_state.stationary;
     status->temperature_compensation_ready =
@@ -483,8 +451,7 @@ int Attitude_GetStatus(Attitude_Status_t *status)
     status->temperature_using_prior =
         G_attitude_state.temperature_model.using_prior;
     status->calibration_progress = G_attitude_state.ready ? 1.0f
-        : fminf(1.0f, G_attitude_state.calibration_elapsed_s
-                       / ATTITUDE_CALIBRATION_TIME_S);
+        : calibration_progress;
     status->stationary_confidence = G_attitude_state.stationary_confidence;
     status->accel_reject_count = G_attitude_state.accel_reject_count;
     status->temperature_c = G_attitude_state.last_temperature_c;

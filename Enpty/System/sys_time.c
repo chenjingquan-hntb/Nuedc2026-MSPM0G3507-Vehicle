@@ -50,3 +50,29 @@ int SysTime_GetMs(uint32_t *time_ms)
     if (!G_sys_time_initialized) return ERR_NOT_INIT;
     return AppTick_Get(time_ms);
 }
+
+/** @brief Capture millisecond time and profiler count within one tick. */
+int SysTime_GetStamp(SysTime_Stamp_t *stamp)
+{
+    const uint8_t k_max_attempts = 2U;
+    uint32_t time_before_ms;
+    uint32_t time_after_ms;
+    uint8_t attempt;
+    int ret;
+
+    if (stamp == NULL) return ERR_PARAM;
+    if (!G_sys_time_initialized) return ERR_NOT_INIT;
+    for (attempt = 0U; attempt < k_max_attempts; attempt++) {
+        ret = AppTick_Get(&time_before_ms);
+        if (ret != ERR_OK) return ret;
+        stamp->counter_us =
+            (uint16_t)DL_TimerG_getTimerCount(PROFILER_US_INST);
+        ret = AppTick_Get(&time_after_ms);
+        if (ret != ERR_OK) return ret;
+        if (time_before_ms == time_after_ms) {
+            stamp->time_ms = time_after_ms;
+            return ERR_OK;
+        }
+    }
+    return ERR_BUSY;
+}

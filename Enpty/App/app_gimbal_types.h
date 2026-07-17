@@ -32,6 +32,7 @@ typedef struct {
     int16_t vision_error_x_px;
     int16_t vision_error_y_px;
     uint32_t timestamp_ms;
+    uint32_t imu_timestamp_ms;
     uint32_t imu_sequence;
     uint32_t vision_sequence;
     uint8_t vision_confidence;
