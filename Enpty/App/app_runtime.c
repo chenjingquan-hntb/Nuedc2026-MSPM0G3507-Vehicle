@@ -1,4 +1,6 @@
 #include "app_runtime.h"
+#include "Config/config_params.h"
+#if (APP_ACTIVE_PROFILE == APP_PROFILE_VEHICLE)
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -8,8 +10,8 @@
 #include "App/app_scheduler.h"
 #include "App/app_snapshot.h"
 #include "App/app_strategy.h"
+#include "App/app_telemetry.h"
 #include "Config/config_errors.h"
-#include "Config/config_params.h"
 #include "BSP/bsp_i2c.h"
 #include "BSP/bsp_line_sensor.h"
 #include "BSP/bsp_spi.h"
@@ -111,9 +113,8 @@ static int imu_read_task(void)
     if (sample.sequence == G_runtime_imu_sequence) return ERR_OK;
     G_runtime_accel = sample.accel_mg;
     G_runtime_gyro = sample.gyro_dps;
-    if (sample.temperature_valid) {
-        G_runtime_temperature_c = sample.temperature_c;
-    }
+    if (!sample.temperature_valid) return AppHealth_Heartbeat(APP_HEALTH_COMPONENT_IMU);
+    G_runtime_temperature_c = sample.temperature_c;
     G_runtime_imu_sequence = sample.sequence;
     ret = update_attitude();
     if (ret != ERR_OK) return ret;
@@ -125,11 +126,8 @@ static int imu_read_task(void)
 #if APP_IMU_UART_TELEMETRY_ENABLED
 static int imu_debug_task(void)
 {
-    const float k_values[6] = {
-        G_runtime_accel.x, G_runtime_accel.y, G_runtime_accel.z,
-        G_runtime_gyro.x, G_runtime_gyro.y, G_runtime_gyro.z,
-    };
-    return Debug_SendFloat(k_values, 6U);
+    return AppTelemetry_SendAttitude(&G_runtime_accel, &G_runtime_gyro,
+                                     G_runtime_temperature_c);
 }
 #endif
 static int imu_temperature_task(void)
@@ -389,7 +387,7 @@ static const AppTask_Config_t k_runtime_tasks[] = {
     {"IMU", imu_read_task, ATTITUDE_UPDATE_PERIOD_MS, 1U, 650U,
      APP_TASK_CRITICALITY_CONTROL, APP_TASK_FAILURE_SAFE_STOP},
 #if APP_IMU_UART_TELEMETRY_ENABLED
-    {"IMU_Debug", imu_debug_task, 50U, 35U, 100U,
+    {"IMU_Debug", imu_debug_task, APP_IMU_UART_TELEMETRY_PERIOD_MS, 35U, 100U,
      APP_TASK_CRITICALITY_DIAGNOSTIC, APP_TASK_FAILURE_CONTINUE},
 #endif
     {"IMU_Temp", imu_temperature_task, ATTITUDE_TEMPERATURE_PERIOD_MS, 500U,
@@ -498,3 +496,4 @@ int AppRuntime_RunOnce(void)
     }
     return ret;
 }
+#endif

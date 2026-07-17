@@ -44,6 +44,37 @@ static int clamp_slope(float slope_input, float *slope_output)
     return ERR_OK;
 }
 
+/** @brief Load a bounded offline slope while retaining the boot bias anchor. */
+static int initialize_prior(AttitudeTemperature_Model_t *model)
+{
+    if (model == NULL) return ERR_PARAM;
+    model->prediction_min_c = model->temperature_min_c;
+    model->prediction_max_c = model->temperature_max_c;
+#if ATTITUDE_TEMP_PRIOR_ENABLED
+    if (!isfinite(ATTITUDE_TEMP_PRIOR_MIN_C)
+        || !isfinite(ATTITUDE_TEMP_PRIOR_MAX_C)
+        || !isfinite(ATTITUDE_TEMP_PRIOR_SLOPE_X_DPS_PER_C)
+        || !isfinite(ATTITUDE_TEMP_PRIOR_SLOPE_Y_DPS_PER_C)
+        || !isfinite(ATTITUDE_TEMP_PRIOR_SLOPE_Z_DPS_PER_C)) return ERR_PARAM;
+    if ((ATTITUDE_TEMP_PRIOR_MIN_C < ATTITUDE_TEMPERATURE_MIN_C)
+        || (ATTITUDE_TEMP_PRIOR_MAX_C > ATTITUDE_TEMPERATURE_MAX_C)
+        || (ATTITUDE_TEMP_PRIOR_MAX_C <= ATTITUDE_TEMP_PRIOR_MIN_C)
+        || (fabsf(ATTITUDE_TEMP_PRIOR_SLOPE_X_DPS_PER_C) > ATTITUDE_TEMP_SLOPE_MAX_DPS_PER_C)
+        || (fabsf(ATTITUDE_TEMP_PRIOR_SLOPE_Y_DPS_PER_C) > ATTITUDE_TEMP_SLOPE_MAX_DPS_PER_C)
+        || (fabsf(ATTITUDE_TEMP_PRIOR_SLOPE_Z_DPS_PER_C) > ATTITUDE_TEMP_SLOPE_MAX_DPS_PER_C)) {
+        return ERR_RANGE;
+    }
+    model->slope_dps_per_c.x = ATTITUDE_TEMP_PRIOR_SLOPE_X_DPS_PER_C;
+    model->slope_dps_per_c.y = ATTITUDE_TEMP_PRIOR_SLOPE_Y_DPS_PER_C;
+    model->slope_dps_per_c.z = ATTITUDE_TEMP_PRIOR_SLOPE_Z_DPS_PER_C;
+    model->prediction_min_c = ATTITUDE_TEMP_PRIOR_MIN_C;
+    model->prediction_max_c = ATTITUDE_TEMP_PRIOR_MAX_C;
+    model->using_prior = true;
+    model->ready = true;
+#endif
+    return ERR_OK;
+}
+
 /** @brief 用一个静止窗口均值更新 Welford 在线协方差。 */
 static int update_regression(AttitudeTemperature_Model_t *model,
                              float temperature_c,
@@ -93,6 +124,9 @@ static int update_regression(AttitudeTemperature_Model_t *model,
     ret = clamp_slope(model->covariance_dps_c.z / model->temperature_m2_c2,
                       &model->slope_dps_per_c.z);
     if (ret != ERR_OK) return ret;
+    model->prediction_min_c = model->temperature_min_c;
+    model->prediction_max_c = model->temperature_max_c;
+    model->using_prior = false;
     model->ready = true;
     return ERR_OK;
 }
@@ -128,7 +162,7 @@ int AttitudeTemperature_Init(AttitudeTemperature_Model_t *model,
     model->temperature_max_c = temperature_c;
     model->bias_mean_dps = *bias_dps;
     model->observation_count = 1U;
-    return ERR_OK;
+    return initialize_prior(model);
 }
 
 int AttitudeTemperature_Observe(AttitudeTemperature_Model_t *model,
@@ -187,8 +221,8 @@ int AttitudeTemperature_Predict(const AttitudeTemperature_Model_t *model,
         return ERR_OK;
     }
     temperature_limited_c = fmaxf(
-        model->temperature_min_c - ATTITUDE_TEMP_EXTRAPOLATION_MAX_C,
-        fminf(model->temperature_max_c + ATTITUDE_TEMP_EXTRAPOLATION_MAX_C,
+        model->prediction_min_c - ATTITUDE_TEMP_EXTRAPOLATION_MAX_C,
+        fminf(model->prediction_max_c + ATTITUDE_TEMP_EXTRAPOLATION_MAX_C,
               temperature_c));
     temperature_delta_c = temperature_limited_c - model->temperature_mean_c;
     bias_dps->x = model->bias_mean_dps.x

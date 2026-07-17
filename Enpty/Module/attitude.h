@@ -57,9 +57,14 @@ typedef struct {
     bool ready;
     bool stationary;
     bool temperature_compensation_ready;
+    bool temperature_using_prior;
+    bool motion_expected;
+    uint8_t active_profile;
     float calibration_progress;
+    float stationary_confidence;
     float temperature_c;
     float temperature_span_c;
+    Attitude_Vector_t gyro_bias_anchor_dps;
     Attitude_Vector_t gyro_temperature_slope_dps_per_c;
     uint32_t temperature_observation_count;
     uint32_t accel_reject_count;
@@ -92,6 +97,16 @@ int Attitude_SelfTest(void);
  * @retval  ERR_NOT_INIT: 未初始化
  */
 int Attitude_Reset(void);
+
+/**
+ * @brief   声明应用是否预期云台正在运动
+ * @param   expected: true 表示视觉命令或电机动作尚未结束
+ * @retval  ERR_OK: 成功
+ * @retval  ERR_NOT_INIT: 未初始化
+ * @note    小车 Profile 保留该状态但不改变既有静止算法。
+ * @warning 云台 Profile 应在下发运动命令前置 true，确认静止后再置 false。
+ */
+int Attitude_SetMotionExpected(bool expected);
 
 /**
  * @brief   输入一帧六轴数据并推进姿态状态
@@ -131,6 +146,17 @@ int Attitude_GetEuler(Attitude_Euler_t *euler);
  * @retval  ERR_NOT_INIT: 未初始化
  */
 int Attitude_GetGyroBias(Attitude_Vector_t *bias_dps);
+
+/**
+ * @brief   获取 bias 和 scale 修正后的实时角速度
+ * @param   angular_rate_dps: [out] 三轴角速度，单位为 deg/s
+ * @retval  ERR_OK: 成功
+ * @retval  ERR_PARAM: angular_rate_dps 为 NULL
+ * @retval  ERR_NOT_INIT: 未初始化
+ * @retval  ERR_BUSY: 上电静止校准尚未完成
+ * @note    该值不应用零角速率置零，适合作为云台角速度内环反馈。
+ */
+int Attitude_GetAngularRate(Attitude_Vector_t *angular_rate_dps);
 
 /**
  * @brief   获取校准和静止检测状态

@@ -31,6 +31,8 @@ TEMPERATURE_MIN_M2_C2 = 20.0
 TEMPERATURE_MIN_OBSERVATIONS = 20
 TEMPERATURE_SLOPE_MAX_DPS_PER_C = 0.5
 TEMPERATURE_EXTRAPOLATION_MAX_C = 2.0
+PROFILE_VEHICLE = "vehicle"
+PROFILE_GIMBAL = "gimbal"
 
 
 def vector_norm(vector: Iterable[float]) -> float:
@@ -76,12 +78,20 @@ def wrap_degrees(angle_deg: float) -> float:
 class TemperatureModel:
     """Welford online regression equivalent to attitude_temperature.c."""
 
-    def __init__(self, enabled: bool) -> None:
+    def __init__(
+        self, enabled: bool, prior_slope: list[float] | None = None,
+        prior_range: tuple[float, float] | None = None
+    ) -> None:
         self.enabled = enabled
+        self.prior_slope = None if prior_slope is None else list(prior_slope)
+        self.prior_range = prior_range
         self.ready = False
+        self.using_prior = False
         self.mean_temperature = 0.0
         self.minimum_temperature = 0.0
         self.maximum_temperature = 0.0
+        self.prediction_minimum = 0.0
+        self.prediction_maximum = 0.0
         self.temperature_m2 = 0.0
         self.mean_bias = [0.0, 0.0, 0.0]
         self.covariance = [0.0, 0.0, 0.0]
@@ -97,12 +107,21 @@ class TemperatureModel:
 
     def initialize(self, temperature_c: float, bias_dps: list[float]) -> None:
         enabled = self.enabled
-        self.__init__(enabled)
+        prior_slope = self.prior_slope
+        prior_range = self.prior_range
+        self.__init__(enabled, prior_slope, prior_range)
         self.mean_temperature = temperature_c
         self.minimum_temperature = temperature_c
         self.maximum_temperature = temperature_c
+        self.prediction_minimum = temperature_c
+        self.prediction_maximum = temperature_c
         self.mean_bias = list(bias_dps)
         self.observation_count = 1
+        if enabled and prior_slope is not None and prior_range is not None:
+            self.slope = list(prior_slope)
+            self.prediction_minimum, self.prediction_maximum = prior_range
+            self.using_prior = True
+            self.ready = True
 
     def update_regression(self, temperature_c: float, bias_dps: list[float]) -> None:
         self.observation_count += 1
@@ -139,6 +158,9 @@ class TemperatureModel:
             )
             for value in self.covariance
         ]
+        self.prediction_minimum = self.minimum_temperature
+        self.prediction_maximum = self.maximum_temperature
+        self.using_prior = False
         self.ready = True
 
     def observe(
@@ -162,9 +184,9 @@ class TemperatureModel:
         if not self.enabled or not self.ready:
             return list(fallback_bias)
         temperature_limited = max(
-            self.minimum_temperature - TEMPERATURE_EXTRAPOLATION_MAX_C,
+            self.prediction_minimum - TEMPERATURE_EXTRAPOLATION_MAX_C,
             min(
-                self.maximum_temperature + TEMPERATURE_EXTRAPOLATION_MAX_C,
+                self.prediction_maximum + TEMPERATURE_EXTRAPOLATION_MAX_C,
                 temperature_c,
             ),
         )
@@ -178,7 +200,15 @@ class TemperatureModel:
 class AttitudeReference:
     """Equation-equivalent, readable reference for Module/attitude.c."""
 
-    def __init__(self, temperature_compensation: bool = True) -> None:
+    def __init__(
+        self, temperature_compensation: bool = True,
+        temperature_prior_slope: list[float] | None = None,
+        temperature_prior_range: tuple[float, float] | None = None,
+        gyro_scale: list[float] | None = None,
+        profile: str = PROFILE_VEHICLE
+    ) -> None:
+        if profile not in (PROFILE_VEHICLE, PROFILE_GIMBAL):
+            raise ValueError(f"unsupported attitude profile: {profile}")
         self.q = [1.0, 0.0, 0.0, 0.0]
         self.bias = [0.0, 0.0, 0.0]
         self.motion = [0.0, 0.0, 0.0]
@@ -186,7 +216,14 @@ class AttitudeReference:
         self.accel_sum = [0.0, 0.0, 0.0]
         self.gyro_sum = [0.0, 0.0, 0.0]
         self.temperature_sum = 0.0
-        self.temperature_model = TemperatureModel(temperature_compensation)
+        self.temperature_model = TemperatureModel(
+            temperature_compensation, temperature_prior_slope,
+            temperature_prior_range
+        )
+        self.gyro_scale = [1.0, 1.0, 1.0] if gyro_scale is None else list(gyro_scale)
+        self.profile = profile
+        self.motion_expected = profile == PROFILE_GIMBAL
+        self.angular_rate = [0.0, 0.0, 0.0]
         self.last_temperature = 0.0
         self.calibration_elapsed_s = 0.0
         self.calibration_samples = 0
@@ -194,6 +231,9 @@ class AttitudeReference:
         self.ready = False
         self.stationary = False
         self.accel_reject_count = 0
+
+    def set_motion_expected(self, expected: bool) -> None:
+        self.motion_expected = expected
 
     @staticmethod
     def accel_weight(accel_mg: list[float]) -> tuple[float, float]:
@@ -251,13 +291,19 @@ class AttitudeReference:
         motion_corrected = [a - b for a, b in zip(self.motion, gyro_bias_dps)]
         raw_corrected = [a - b for a, b in zip(gyro_dps, gyro_bias_dps)]
         raw_norm = vector_norm(raw_corrected)
-        bias_allowed = (
+        sensor_candidate = (
             weight >= ACCEL_TRUST_MIN
             and vector_norm(motion_corrected) < STATIONARY_GYRO_DPS
             and raw_norm < CALIBRATION_GYRO_MAX_DPS
         )
-        delta = dt_s / (STATIONARY_ENTER_S if bias_allowed else STATIONARY_EXIT_S)
-        self.stationary_confidence += delta if bias_allowed else -delta
+        if self.profile == PROFILE_GIMBAL and self.motion_expected:
+            self.stationary = False
+            self.stationary_confidence = 0.0
+            return False
+        delta = dt_s / (
+            STATIONARY_ENTER_S if sensor_candidate else STATIONARY_EXIT_S
+        )
+        self.stationary_confidence += delta if sensor_candidate else -delta
         self.stationary_confidence = min(1.0, max(0.0, self.stationary_confidence))
         if raw_norm >= CALIBRATION_GYRO_MAX_DPS or weight <= 0.0:
             self.stationary = False
@@ -266,7 +312,9 @@ class AttitudeReference:
             self.stationary = False
         elif not self.stationary and self.stationary_confidence >= 1.0:
             self.stationary = True
-        return bias_allowed
+        if self.profile == PROFILE_GIMBAL:
+            return sensor_candidate and self.stationary
+        return sensor_candidate
 
     def update(
         self, accel_mg: list[float], gyro_dps: list[float], dt_s: float,
@@ -286,6 +334,10 @@ class AttitudeReference:
             )
             return
         effective_bias = self.temperature_model.predict(temperature_c, self.bias)
+        self.angular_rate = [
+            (rate - bias) * scale
+            for rate, bias, scale in zip(gyro_dps, effective_bias, self.gyro_scale)
+        ]
         was_stationary = self.stationary
         bias_allowed = self.update_stationary(
             gyro_dps, effective_bias, dt_s, weight
@@ -299,7 +351,8 @@ class AttitudeReference:
         else:
             self.temperature_model.reset_window()
         omega = [
-            math.radians(a - b) for a, b in zip(gyro_dps, effective_bias)
+            math.radians((a - b) * scale)
+            for a, b, scale in zip(gyro_dps, effective_bias, self.gyro_scale)
         ]
         if was_stationary:
             if bias_allowed:
@@ -349,14 +402,21 @@ def sensor_noise(time_s: float) -> list[float]:
 def run_synthetic_scenario(
     duration_s: float, rate_at_time, accel_adjustment=None, noise_at_time=None,
     temperature_at_time=None, thermal_slope=None,
-    temperature_compensation: bool = True
+    temperature_compensation: bool = True, sensor_correction_scale=None,
+    estimator_scale=None, temperature_prior_slope=None,
+    temperature_prior_range=None
 ) -> tuple[AttitudeReference, list[float], list[list[float]]]:
     dt_s = 0.002
-    estimator = AttitudeReference(temperature_compensation)
+    estimator = AttitudeReference(
+        temperature_compensation, temperature_prior_slope,
+        temperature_prior_range, estimator_scale
+    )
     truth_q = [1.0, 0.0, 0.0, 0.0]
     history: list[list[float]] = []
     bias = [0.25, -0.18, 0.35]
     slope = [0.0, 0.0, 0.0] if thermal_slope is None else list(thermal_slope)
+    correction_scale = ([1.0, 1.0, 1.0] if sensor_correction_scale is None
+                        else list(sensor_correction_scale))
     for index in range(round(duration_s / dt_s)):
         time_s = index * dt_s
         true_rate_dps = list(rate_at_time(time_s))
@@ -371,9 +431,10 @@ def run_synthetic_scenario(
         sampled_time_s = math.floor(time_s)
         sampled_temperature_c = 25.0 if temperature_at_time is None else temperature_at_time(sampled_time_s)
         gyro_dps = [
-            rate + offset + (coefficient * (temperature_c - 25.0)) + disturbance
-            for rate, offset, coefficient, disturbance in zip(
-                true_rate_dps, bias, slope, noise
+            (rate / scale) + offset + (coefficient * (temperature_c - 25.0))
+            + disturbance
+            for rate, offset, coefficient, disturbance, scale in zip(
+                true_rate_dps, bias, slope, noise, correction_scale
             )
         ]
         estimator.update(
@@ -515,6 +576,69 @@ def run_self_tests() -> dict[str, dict[str, float]]:
         raise AssertionError(f"fallback yaw error too small to exercise drift: {fallback_error:.6f}")
     if slope_error > 0.01:
         raise AssertionError(f"temperature slope error {slope_error:.6f} dps/C")
+
+    def prior_temperature(time_s: float) -> float:
+        if time_s < 6.0:
+            return 25.0
+        return min(35.0, 25.0 + (2.5 * (time_s - 6.0)))
+
+    prior_filter, _, _ = run_synthetic_scenario(
+        15.0, lambda t: (0.0, 0.0, 90.0 if 6.0 <= t < 10.0 else 0.0),
+        temperature_at_time=prior_temperature, thermal_slope=thermal_slope,
+        temperature_prior_slope=thermal_slope,
+        temperature_prior_range=(20.0, 40.0)
+    )
+    prior_yaw_error = abs(wrap_degrees(prior_filter.euler_deg()[2]))
+    results["temperature_prior"] = {"yaw_error_deg": prior_yaw_error}
+    if prior_yaw_error > 0.8:
+        raise AssertionError(f"temperature prior yaw error {prior_yaw_error:.6f} deg")
+
+    correction_scale = [1.0, 1.0, 1.025]
+    scaled_filter, _, _ = run_synthetic_scenario(
+        15.0, lambda t: (0.0, 0.0, 90.0 if 6.0 <= t < 10.0 else 0.0),
+        sensor_correction_scale=correction_scale,
+        estimator_scale=correction_scale
+    )
+    unscaled_filter, _, _ = run_synthetic_scenario(
+        15.0, lambda t: (0.0, 0.0, 90.0 if 6.0 <= t < 10.0 else 0.0),
+        sensor_correction_scale=correction_scale
+    )
+    scaled_error = abs(wrap_degrees(scaled_filter.euler_deg()[2]))
+    unscaled_error = abs(wrap_degrees(unscaled_filter.euler_deg()[2]))
+    results["gyro_scale"] = {"scaled_yaw_error_deg": scaled_error,
+                             "unscaled_yaw_error_deg": unscaled_error}
+    if scaled_error > 0.5 or unscaled_error < 5.0:
+        raise AssertionError(f"gyro scale regression failed: {results['gyro_scale']}")
+
+    gimbal_filter = AttitudeReference(profile=PROFILE_GIMBAL)
+    gimbal_bias = [0.25, -0.18, 0.35]
+    for _index in range(round(CALIBRATION_TIME_S / 0.002)):
+        gimbal_filter.update([0.0, 0.0, GRAVITY_MG], gimbal_bias, 0.002)
+    if not gimbal_filter.ready:
+        raise AssertionError("gimbal profile calibration did not complete")
+    bias_before_motion = list(gimbal_filter.bias)
+    slow_rate_dps = 0.5
+    motion_duration_s = 4.0
+    for _index in range(round(motion_duration_s / 0.002)):
+        gyro_dps = [gimbal_bias[0], gimbal_bias[1],
+                    gimbal_bias[2] + slow_rate_dps]
+        gimbal_filter.update([0.0, 0.0, GRAVITY_MG], gyro_dps, 0.002)
+    gimbal_yaw = gimbal_filter.euler_deg()[2]
+    expected_yaw = slow_rate_dps * motion_duration_s
+    bias_change = max(
+        abs(after - before)
+        for after, before in zip(gimbal_filter.bias, bias_before_motion)
+    )
+    rate_error = abs(gimbal_filter.angular_rate[2] - slow_rate_dps)
+    results["gimbal_slow_motion"] = {
+        "yaw_error_deg": abs(gimbal_yaw - expected_yaw),
+        "maximum_bias_change_dps": bias_change,
+        "angular_rate_error_dps": rate_error,
+    }
+    if abs(gimbal_yaw - expected_yaw) > 0.05:
+        raise AssertionError(f"gimbal slow motion was suppressed: {gimbal_yaw}")
+    if bias_change > 1.0e-6 or rate_error > 1.0e-6:
+        raise AssertionError(f"gimbal motion gate failed: {results['gimbal_slow_motion']}")
     return results
 
 

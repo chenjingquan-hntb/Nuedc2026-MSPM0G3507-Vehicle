@@ -6,6 +6,7 @@
 #include "BSP/bsp_i2c.h"
 #include "BSP/bsp_can.h"
 #include "BSP/bsp_line_sensor.h"
+#include "BSP/bsp_maixcam_uart.h"
 #include "BSP/bsp_spi.h"
 #include "BSP/bsp_uart.h"
 #include "System/sys_tick.h"
@@ -19,6 +20,11 @@ void TIMG12_IRQHandler(void)
 void DEBUG_UART_INST_IRQHandler(void)
 {
     BSP_UART_IRQHandler();
+}
+
+void MAIXCAM_UART_INST_IRQHandler(void)
+{
+    BSP_MaixcamUART_IRQHandler();
 }
 
 void BMI088SPI_INST_IRQHandler(void)

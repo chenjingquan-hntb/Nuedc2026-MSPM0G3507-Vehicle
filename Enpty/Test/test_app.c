@@ -34,6 +34,26 @@ static void receive_comm_lost(const Event_t *event)
     }
 }
 
+static int heartbeat_critical_components(void)
+{
+    int ret = AppHealth_Heartbeat(APP_HEALTH_COMPONENT_IMU);
+
+    if (ret != ERR_OK) return ret;
+    ret = AppHealth_Heartbeat(APP_HEALTH_COMPONENT_SCHEDULER);
+    if (ret != ERR_OK) return ret;
+#if (APP_ACTIVE_PROFILE == APP_PROFILE_GIMBAL)
+    ret = AppHealth_Heartbeat(APP_HEALTH_COMPONENT_CAN);
+    if (ret != ERR_OK) return ret;
+    ret = AppHealth_Heartbeat(APP_HEALTH_COMPONENT_YAW_MOTOR);
+    if (ret != ERR_OK) return ret;
+    ret = AppHealth_Heartbeat(APP_HEALTH_COMPONENT_PITCH_MOTOR);
+    if (ret != ERR_OK) return ret;
+    return AppHealth_Heartbeat(APP_HEALTH_COMPONENT_VISION);
+#else
+    return AppHealth_Heartbeat(APP_HEALTH_COMPONENT_LINE_SENSOR);
+#endif
+}
+
 static int test_safety_latch(void)
 {
     uint8_t index;
@@ -130,9 +150,8 @@ static int test_noncritical_stale(void)
     for (elapsed = 0U; elapsed <= APP_HEALTH_STARTUP_GRACE_MS; elapsed++) {
         AppTick_IRQHandler();
     }
-    (void)AppHealth_Heartbeat(APP_HEALTH_COMPONENT_IMU);
-    (void)AppHealth_Heartbeat(APP_HEALTH_COMPONENT_LINE_SENSOR);
-    (void)AppHealth_Heartbeat(APP_HEALTH_COMPONENT_SCHEDULER);
+    ret = heartbeat_critical_components();
+    if (ret != ERR_OK) return ret;
     G_test_comm_lost_received = false;
     G_test_emergency_received = false;
     ret = AppHealth_Service();

@@ -5,6 +5,8 @@
 
 #ifdef INCLUDE_TESTS
 
+#include "test_can.h"
+
 #include <stddef.h>
 
 #include "BSP/bsp_can.h"
@@ -56,6 +58,26 @@ int Test_CAN_Send_Boundaries(void)
     };
 
     return BSP_CAN_SendAsync(&frame);
+}
+
+int Test_CAN_RunAll(void)
+{
+    int cleanup_ret;
+    int ret = BSP_CAN_DeInit();
+
+    if ((ret != ERR_OK) && (ret != ERR_NOT_INIT)) return ret;
+    ret = Test_CAN_Send_InvalidParam();
+    if (ret == ERR_OK) ret = Test_CAN_Send_InvalidId();
+    if (ret == ERR_OK) ret = Test_CAN_Send_InvalidLength();
+    if (ret == ERR_OK) ret = Test_CAN_Receive_InvalidParam();
+    if (ret == ERR_OK) ret = Test_CAN_Uninitialized();
+    if (ret == ERR_OK) ret = BSP_CAN_Init();
+    if (ret == ERR_OK) ret = Test_CAN_Send_Boundaries();
+    if (ret == ERR_OK) ret = BSP_CAN_Service();
+    cleanup_ret = BSP_CAN_DeInit();
+    if ((ret == ERR_OK) && (cleanup_ret != ERR_OK) &&
+        (cleanup_ret != ERR_NOT_INIT)) ret = cleanup_ret;
+    return ret;
 }
 
 #endif /* INCLUDE_TESTS */

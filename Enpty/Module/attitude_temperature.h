@@ -18,9 +18,12 @@
 /** 在线线性温漂模型及静止观测窗口 */
 typedef struct {
     bool ready;
+    bool using_prior;
     float temperature_mean_c;
     float temperature_min_c;
     float temperature_max_c;
+    float prediction_min_c;
+    float prediction_max_c;
     float temperature_m2_c2;
     Attitude_Vector_t bias_mean_dps;
     Attitude_Vector_t covariance_dps_c;

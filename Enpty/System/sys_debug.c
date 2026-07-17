@@ -8,13 +8,18 @@
 #include "sys_debug.h"
 #include "BSP/bsp_uart.h"
 #include "Config/config_errors.h"
+#include "Config/config_params.h"
 
 #include <stdarg.h>
 #include <stdio.h>
+#include <string.h>
 
 /* ---- 单条日志最大长度 (栈安全: 总栈 512 字节) ---- */
 #define DEBUG_LOG_BUF_SIZE  128
+#define DEBUG_JUSTFLOAT_TAIL_SIZE 4U
+#define DEBUG_JUSTFLOAT_MAX_COUNT 31U
 
+#if DEBUG_TEXT_LOG_ENABLED
 static const char k_level_char[] = {
     [LOG_DEBUG] = 'D',
     [LOG_INFO]  = 'I',
@@ -22,6 +27,30 @@ static const char k_level_char[] = {
     [LOG_ERROR] = 'E',
     [LOG_FATAL] = 'F',
 };
+#endif
+
+static const uint8_t k_justfloat_tail[DEBUG_JUSTFLOAT_TAIL_SIZE] = {
+    0x00U, 0x00U, 0x80U, 0x7FU,
+};
+
+/** @brief Encode one bounded little-endian JustFloat frame. */
+static int encode_float_frame(const float *data, uint8_t count,
+                              uint8_t *frame, uint16_t capacity,
+                              uint16_t *length)
+{
+    uint16_t data_length;
+    uint16_t frame_length;
+
+    if ((data == NULL) || (frame == NULL) || (length == NULL)) return ERR_PARAM;
+    if ((count == 0U) || (count > DEBUG_JUSTFLOAT_MAX_COUNT)) return ERR_RANGE;
+    data_length = (uint16_t)(count * sizeof(float));
+    frame_length = (uint16_t)(data_length + DEBUG_JUSTFLOAT_TAIL_SIZE);
+    if (capacity < frame_length) return ERR_RANGE;
+    memcpy(frame, data, data_length);
+    memcpy(&frame[data_length], k_justfloat_tail, DEBUG_JUSTFLOAT_TAIL_SIZE);
+    *length = frame_length;
+    return ERR_OK;
+}
 
 /* ================================================================
  *  生命周期
@@ -33,7 +62,11 @@ int Debug_Init(void)
     if (ret != ERR_OK) {
         return ret;
     }
+#if DEBUG_TEXT_LOG_ENABLED
     return BSP_UART_SendString("\r\n=== Nuedc2026 Debug Console ===\r\n");
+#else
+    return ERR_OK;
+#endif
 }
 
 int Debug_DeInit(void)
@@ -57,6 +90,7 @@ int Debug_Log(Log_Level_t level, const char *tag, const char *fmt, ...)
     }
     if ((level < LOG_DEBUG) || (level > LOG_FATAL)) return ERR_RANGE;
 
+#if DEBUG_TEXT_LOG_ENABLED
     char    buf[DEBUG_LOG_BUF_SIZE];
     char   *p      = buf;
     size_t  remain = DEBUG_LOG_BUF_SIZE;
@@ -89,6 +123,10 @@ int Debug_Log(Log_Level_t level, const char *tag, const char *fmt, ...)
     }
 
     return BSP_UART_SendBuffer((uint8_t *)buf, (uint16_t)(p - buf));
+#else
+    (void)tag;
+    return ERR_OK;
+#endif
 }
 
 int Debug_LogRaw(const uint8_t *data, uint16_t len)
@@ -105,6 +143,7 @@ int Debug_Printf(const char *fmt, ...)
         return ERR_PARAM;
     }
 
+#if DEBUG_TEXT_LOG_ENABLED
     char    buf[DEBUG_LOG_BUF_SIZE];
     int     written;
 
@@ -125,6 +164,9 @@ int Debug_Printf(const char *fmt, ...)
     }
 
     return BSP_UART_SendBuffer((uint8_t *)buf, (uint16_t)written);
+#else
+    return ERR_OK;
+#endif
 }
 
 /* ================================================================
@@ -133,12 +175,19 @@ int Debug_Printf(const char *fmt, ...)
 
 int Debug_SendFloat(const float *data, uint8_t count)
 {
+    uint8_t frame[DEBUG_LOG_BUF_SIZE];
     uint16_t length;
+    int ret;
 
-    if (data == NULL) {
-        return ERR_PARAM;
-    }
-    if ((count == 0U) || (count > 32U)) return ERR_RANGE;
-    length = (uint16_t)(count * sizeof(float));
-    return BSP_UART_SendBuffer((const uint8_t *)data, length);
+    ret = encode_float_frame(data, count, frame, sizeof(frame), &length);
+    if (ret != ERR_OK) return ret;
+    return BSP_UART_SendBuffer(frame, length);
 }
+
+#ifdef INCLUDE_TESTS
+int Debug_TestEncodeFloat(const float *data, uint8_t count, uint8_t *frame,
+                          uint16_t capacity, uint16_t *length)
+{
+    return encode_float_frame(data, count, frame, capacity, length);
+}
+#endif

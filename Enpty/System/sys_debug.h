@@ -6,7 +6,7 @@
  *
  * @依赖层:   BSP (bsp_uart)
  * @被依赖层: App, Module, BSP (全工程)
- * @硬件资源: UART0 (PA10=TX, PA11=RX), 115200 8N1, DMA_CH0/1
+ * @硬件资源: UART0 (PA0=TX, PA1=RX), 115200 8N1, DMA_CH0/1
  *
  * @note     Debug_Log() 是工程唯一的格式化输出通道，替代 printf/sprintf
  * @note     All APIs enqueue one bounded frame and never wait for UART hardware.
@@ -89,11 +89,18 @@ int Debug_Printf(const char *fmt, ...);
  * @param   data:  浮点数组
  * @param   count: 浮点数数量 (通道数)
  * @retval  ERR_OK:     发送成功
- * @retval  ERR_PARAM:  data 为 NULL 或 count 为 0
- * @note    每帧 = count × 4 字节 (IEEE 754 小端序)
+ * @retval  ERR_PARAM:  data 为 NULL
+ * @retval  ERR_RANGE:  count 为 0 或大于 31
+ * @note    每帧 = count × 4 字节 (IEEE 754 小端序) + 00 00 80 7F 帧尾
  * @note    VOFA+ 上位机配置: JustFloat 协议, 通道数 = count
  */
 int Debug_SendFloat(const float *data, uint8_t count);
+
+#ifdef INCLUDE_TESTS
+/** @brief Encode a JustFloat frame without accessing UART for deterministic tests. */
+int Debug_TestEncodeFloat(const float *data, uint8_t count, uint8_t *frame,
+                          uint16_t capacity, uint16_t *length);
+#endif
 
 #ifdef __cplusplus
 }

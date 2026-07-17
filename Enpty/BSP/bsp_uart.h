@@ -6,7 +6,7 @@
  *
  * @依赖层:   HAL (DL_UART, DL_DMA)
  * @被依赖层: System (sys_debug), Module (comm)
- * @硬件资源: UART0 PA10/PA11, DMA_CH0 TX, DMA_CH1 RX
+ * @硬件资源: UART0 PA0/PA1, DMA_CH0 TX, DMA_CH1 RX
  *
  * @note    Send APIs copy data into a static ring and never wait for hardware.
  * @warning BSP_UART_Service() must run periodically from task context.

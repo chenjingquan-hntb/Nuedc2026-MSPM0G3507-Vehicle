@@ -4,15 +4,14 @@
  * @version 1.0
  * @date    2026-07-10
  */
-
 #include <math.h>
 #include <stddef.h>
 #include "attitude.h"
 #include "attitude_math.h"
+#include "attitude_profile.h"
 #include "attitude_temperature.h"
 #include "Config/config_errors.h"
 #include "Config/config_params.h"
-
 #define ATTITUDE_PI                         3.14159265358979323846f
 #define ATTITUDE_RAD_TO_DEG                 (180.0f / ATTITUDE_PI)
 #define ATTITUDE_DEG_TO_RAD                 (ATTITUDE_PI / 180.0f)
@@ -36,7 +35,6 @@ typedef struct {
     uint32_t calibration_sample_count;
     uint32_t accel_reject_count;
 } Attitude_State_t;
-
 /** 单帧内部计算结果，减少状态函数参数数量。 */
 typedef struct {
     Attitude_Vector_t gyro_bias_dps;
@@ -45,24 +43,12 @@ typedef struct {
     bool was_stationary;
     bool bias_allowed;
 } Attitude_UpdateContext_t;
-
 static Attitude_State_t G_attitude_state;
 /** @brief 清空运行状态并建立合法单位四元数。 */
 static int reset_runtime_state(void)
 {
     G_attitude_state = (Attitude_State_t){0};
     G_attitude_state.quaternion.w = 1.0f;
-    return ERR_OK;
-}
-/** @brief 计算三维向量模长。 */
-static int calculate_vector_norm(const Attitude_Vector_t *vector, float *norm)
-{
-    if ((vector == NULL) || (norm == NULL)) {
-        return ERR_PARAM;
-    }
-
-    *norm = sqrtf((vector->x * vector->x) + (vector->y * vector->y)
-                  + (vector->z * vector->z));
     return ERR_OK;
 }
 /** @brief 校验一帧输入，防止非有限值污染持久状态。 */
@@ -88,33 +74,6 @@ static int validate_sample(const Attitude_Sample_t *sample)
         || (sample->dt_s < ATTITUDE_DT_MIN_S)
         || (sample->dt_s > ATTITUDE_DT_MAX_S)) {
         return ERR_RANGE;
-    }
-    return ERR_OK;
-}
-/** @brief 按重力模长偏差计算加速度校正权重。 */
-static int calculate_accel_weight(const Attitude_Vector_t *accel_mg,
-                                  float *accel_norm, float *weight)
-{
-    float deviation_mg;
-    int ret;
-
-    if ((accel_mg == NULL) || (accel_norm == NULL) || (weight == NULL)) {
-        return ERR_PARAM;
-    }
-
-    ret = calculate_vector_norm(accel_mg, accel_norm);
-    if (ret != ERR_OK) {
-        return ret;
-    }
-    deviation_mg = fabsf(*accel_norm - ATTITUDE_GRAVITY_MG);
-    if (deviation_mg <= ATTITUDE_ACCEL_FULL_WEIGHT_MG) {
-        *weight = 1.0f;
-    } else if (deviation_mg >= ATTITUDE_ACCEL_REJECT_MG) {
-        *weight = 0.0f;
-    } else {
-        *weight = (ATTITUDE_ACCEL_REJECT_MG - deviation_mg)
-                  / (ATTITUDE_ACCEL_REJECT_MG
-                     - ATTITUDE_ACCEL_FULL_WEIGHT_MG);
     }
     return ERR_OK;
 }
@@ -154,7 +113,7 @@ static int update_calibration(const Attitude_Sample_t *sample,
     if (sample == NULL) {
         return ERR_PARAM;
     }
-    ret = calculate_vector_norm(&sample->gyro_dps, &gyro_norm);
+    ret = AttitudeMath_CalculateVectorNorm(&sample->gyro_dps, &gyro_norm);
     if (ret != ERR_OK) {
         return ret;
     }
@@ -202,37 +161,14 @@ static int update_calibration(const Attitude_Sample_t *sample,
     G_attitude_state.stationary_confidence = 1.0f;
     return ERR_OK;
 }
-/** @brief 更新带迟滞的静止状态，并返回是否允许学习 bias。 */
-static int update_stationary_state(const Attitude_Sample_t *sample,
-                                   Attitude_UpdateContext_t *context)
+/** @brief 用传感器候选状态推进带迟滞的静止置信度。 */
+static int update_stationary_confidence(const Attitude_Sample_t *sample,
+                                        bool sensor_candidate, bool force_exit)
 {
-    Attitude_Vector_t motion_corrected;
-    Attitude_Vector_t raw_corrected;
-    float motion_norm;
-    float raw_norm;
-    int ret;
-
-    if ((sample == NULL) || (context == NULL)) {
+    if (sample == NULL) {
         return ERR_PARAM;
     }
-    motion_corrected.x = G_attitude_state.gyro_motion_dps.x - context->gyro_bias_dps.x;
-    motion_corrected.y = G_attitude_state.gyro_motion_dps.y - context->gyro_bias_dps.y;
-    motion_corrected.z = G_attitude_state.gyro_motion_dps.z - context->gyro_bias_dps.z;
-    raw_corrected.x = sample->gyro_dps.x - context->gyro_bias_dps.x;
-    raw_corrected.y = sample->gyro_dps.y - context->gyro_bias_dps.y;
-    raw_corrected.z = sample->gyro_dps.z - context->gyro_bias_dps.z;
-    ret = calculate_vector_norm(&motion_corrected, &motion_norm);
-    if (ret != ERR_OK) {
-        return ret;
-    }
-    ret = calculate_vector_norm(&raw_corrected, &raw_norm);
-    if (ret != ERR_OK) {
-        return ret;
-    }
-    context->bias_allowed = (context->accel_weight >= ATTITUDE_ACCEL_TRUST_MIN)
-                            && (motion_norm < ATTITUDE_STATIONARY_GYRO_DPS)
-                            && (raw_norm < ATTITUDE_CALIBRATION_GYRO_MAX_DPS);
-    if (context->bias_allowed) {
+    if (sensor_candidate) {
         G_attitude_state.stationary_confidence += sample->dt_s
                                                   / ATTITUDE_STATIONARY_ENTER_S;
     } else {
@@ -241,18 +177,59 @@ static int update_stationary_state(const Attitude_Sample_t *sample,
     }
     G_attitude_state.stationary_confidence = fmaxf(0.0f,
         fminf(1.0f, G_attitude_state.stationary_confidence));
-    if ((raw_norm >= ATTITUDE_CALIBRATION_GYRO_MAX_DPS)
-        || (context->accel_weight <= 0.0f)) {
+    if (force_exit) {
         G_attitude_state.stationary = false;
         G_attitude_state.stationary_confidence = 0.0f;
     } else if (G_attitude_state.stationary
-               && (G_attitude_state.stationary_confidence <= ATTITUDE_STATIONARY_EXIT_LEVEL)) {
+               && (G_attitude_state.stationary_confidence
+                   <= ATTITUDE_STATIONARY_EXIT_LEVEL)) {
         G_attitude_state.stationary = false;
     } else if (!G_attitude_state.stationary
                && (G_attitude_state.stationary_confidence >= 1.0f)) {
         G_attitude_state.stationary = true;
     }
     return ERR_OK;
+}
+
+/** @brief 更新静止状态，并按编译 Profile 门控 bias 学习。 */
+static int update_stationary_state(const Attitude_Sample_t *sample,
+                                   Attitude_UpdateContext_t *context)
+{
+    Attitude_Vector_t motion_corrected;
+    Attitude_Vector_t raw_corrected;
+    float motion_norm;
+    float raw_norm;
+    bool sensor_candidate;
+    bool forced_motion;
+    int ret;
+    if ((sample == NULL) || (context == NULL)) return ERR_PARAM;
+    motion_corrected.x = G_attitude_state.gyro_motion_dps.x - context->gyro_bias_dps.x;
+    motion_corrected.y = G_attitude_state.gyro_motion_dps.y - context->gyro_bias_dps.y;
+    motion_corrected.z = G_attitude_state.gyro_motion_dps.z - context->gyro_bias_dps.z;
+    raw_corrected.x = sample->gyro_dps.x - context->gyro_bias_dps.x;
+    raw_corrected.y = sample->gyro_dps.y - context->gyro_bias_dps.y;
+    raw_corrected.z = sample->gyro_dps.z - context->gyro_bias_dps.z;
+    ret = AttitudeMath_CalculateVectorNorm(&motion_corrected, &motion_norm);
+    if (ret != ERR_OK) return ret;
+    ret = AttitudeMath_CalculateVectorNorm(&raw_corrected, &raw_norm);
+    if (ret != ERR_OK) return ret;
+    sensor_candidate = (context->accel_weight >= ATTITUDE_ACCEL_TRUST_MIN)
+                       && (motion_norm < ATTITUDE_STATIONARY_GYRO_DPS)
+                       && (raw_norm < ATTITUDE_CALIBRATION_GYRO_MAX_DPS);
+    ret = AttitudeProfile_IsMotionForced(&forced_motion);
+    if (ret != ERR_OK) return ret;
+    if (forced_motion) {
+        context->bias_allowed = false;
+        G_attitude_state.stationary = false;
+        G_attitude_state.stationary_confidence = 0.0f;
+        return ERR_OK;
+    }
+    ret = update_stationary_confidence(sample, sensor_candidate,
+        (raw_norm >= ATTITUDE_CALIBRATION_GYRO_MAX_DPS)
+        || (context->accel_weight <= 0.0f));
+    if (ret != ERR_OK) return ret;
+    return AttitudeProfile_AllowBiasLearning(sensor_candidate,
+        G_attitude_state.stationary, &context->bias_allowed);
 }
 /** @brief 静止候选期间缓慢跟踪温变 bias。 */
 static int update_gyro_bias(const Attitude_Sample_t *sample)
@@ -289,9 +266,12 @@ static int update_quaternion(const Attitude_Sample_t *sample,
     if ((sample == NULL) || (context == NULL)) {
         return ERR_PARAM;
     }
-    omega.x = (sample->gyro_dps.x - context->gyro_bias_dps.x) * ATTITUDE_DEG_TO_RAD;
-    omega.y = (sample->gyro_dps.y - context->gyro_bias_dps.y) * ATTITUDE_DEG_TO_RAD;
-    omega.z = (sample->gyro_dps.z - context->gyro_bias_dps.z) * ATTITUDE_DEG_TO_RAD;
+    omega.x = (sample->gyro_dps.x - context->gyro_bias_dps.x)
+              * ATTITUDE_GYRO_SCALE_X * ATTITUDE_DEG_TO_RAD;
+    omega.y = (sample->gyro_dps.y - context->gyro_bias_dps.y)
+              * ATTITUDE_GYRO_SCALE_Y * ATTITUDE_DEG_TO_RAD;
+    omega.z = (sample->gyro_dps.z - context->gyro_bias_dps.z)
+              * ATTITUDE_GYRO_SCALE_Z * ATTITUDE_DEG_TO_RAD;
     if (context->was_stationary) {
         if (context->bias_allowed) {
             G_attitude_state.pending_rotation_rad = (Attitude_Vector_t){0};
@@ -333,11 +313,19 @@ int Attitude_Init(void)
     if (ret != ERR_OK) {
         return ret;
     }
+    ret = AttitudeProfile_Init();
+    if (ret != ERR_OK) {
+        return ret;
+    }
     G_attitude_state.initialized = true;
     return ERR_OK;
 }
 int Attitude_DeInit(void)
 {
+    int ret = AttitudeProfile_DeInit();
+    if (ret != ERR_OK) {
+        return ret;
+    }
     return reset_runtime_state();
 }
 int Attitude_SelfTest(void)
@@ -361,6 +349,10 @@ int Attitude_Reset(void)
 
     if (!G_attitude_state.initialized) {
         return ERR_NOT_INIT;
+    }
+    ret = AttitudeProfile_Reset();
+    if (ret != ERR_OK) {
+        return ret;
     }
     ret = reset_runtime_state();
     if (ret != ERR_OK) {
@@ -386,8 +378,8 @@ int Attitude_Update(const Attitude_Sample_t *sample)
     if (ret != ERR_OK) {
         return ret;
     }
-    ret = calculate_accel_weight(&sample->accel_mg, &context.accel_norm,
-                                 &context.accel_weight);
+    ret = AttitudeMath_CalculateAccelWeight(&sample->accel_mg,
+        &context.accel_norm, &context.accel_weight);
     if (ret != ERR_OK) {
         return ret;
     }
@@ -399,6 +391,9 @@ int Attitude_Update(const Attitude_Sample_t *sample)
     }
     ret = AttitudeTemperature_Predict(&G_attitude_state.temperature_model,
         sample->temperature_c, &G_attitude_state.gyro_bias_dps,
+        &context.gyro_bias_dps);
+    if (ret != ERR_OK) return ret;
+    ret = AttitudeProfile_UpdateAngularRate(&sample->gyro_dps,
         &context.gyro_bias_dps);
     if (ret != ERR_OK) return ret;
     context.was_stationary = G_attitude_state.stationary;
@@ -470,24 +465,33 @@ int Attitude_GetGyroBias(Attitude_Vector_t *bias_dps)
 }
 int Attitude_GetStatus(Attitude_Status_t *status)
 {
+    int ret;
+
     if (status == NULL) {
         return ERR_PARAM;
     }
     if (!G_attitude_state.initialized) {
         return ERR_NOT_INIT;
     }
+    ret = AttitudeProfile_GetStatus(&status->motion_expected,
+        &status->active_profile);
+    if (ret != ERR_OK) return ret;
     status->ready = G_attitude_state.ready;
     status->stationary = G_attitude_state.stationary;
     status->temperature_compensation_ready =
         G_attitude_state.temperature_model.ready;
+    status->temperature_using_prior =
+        G_attitude_state.temperature_model.using_prior;
     status->calibration_progress = G_attitude_state.ready ? 1.0f
         : fminf(1.0f, G_attitude_state.calibration_elapsed_s
                        / ATTITUDE_CALIBRATION_TIME_S);
+    status->stationary_confidence = G_attitude_state.stationary_confidence;
     status->accel_reject_count = G_attitude_state.accel_reject_count;
     status->temperature_c = G_attitude_state.last_temperature_c;
     status->temperature_span_c =
-        G_attitude_state.temperature_model.temperature_max_c
-        - G_attitude_state.temperature_model.temperature_min_c;
+        G_attitude_state.temperature_model.prediction_max_c
+        - G_attitude_state.temperature_model.prediction_min_c;
+    status->gyro_bias_anchor_dps = G_attitude_state.gyro_bias_dps;
     status->gyro_temperature_slope_dps_per_c =
         G_attitude_state.temperature_model.slope_dps_per_c;
     status->temperature_observation_count =

@@ -21,15 +21,43 @@ static const uint32_t k_timeout_ms[APP_HEALTH_COMPONENT_COUNT] = {
     APP_HEALTH_SCHEDULER_TIMEOUT_MS,
     APP_HEALTH_UART_TIMEOUT_MS,
     APP_HEALTH_CAN_TIMEOUT_MS,
+    APP_HEALTH_YAW_MOTOR_TIMEOUT_MS,
+    APP_HEALTH_PITCH_MOTOR_TIMEOUT_MS,
+    APP_HEALTH_VISION_TIMEOUT_MS,
 };
 
+#if (APP_ACTIVE_PROFILE == APP_PROFILE_GIMBAL)
 static const bool k_component_critical[APP_HEALTH_COMPONENT_COUNT] = {
-    true, true, true, false, false,
+    true, false, true, false, true, true, true, true,
 };
+#else
+static const bool k_component_critical[APP_HEALTH_COMPONENT_COUNT] = {
+    true, true, true, false, false, false, false, false,
+};
+#endif
 
 static AppHealth_Status_t G_health_status;
 static uint32_t G_health_started_ms;
 static bool G_health_initialized;
+
+static int get_component_enabled(AppHealth_Component_t component,
+                                 bool *enabled)
+{
+    if (enabled == NULL) return ERR_PARAM;
+    if (component >= APP_HEALTH_COMPONENT_COUNT) return ERR_RANGE;
+    *enabled = true;
+#if (APP_ACTIVE_PROFILE == APP_PROFILE_GIMBAL)
+    if (component == APP_HEALTH_COMPONENT_LINE_SENSOR) *enabled = false;
+#else
+    if ((component == APP_HEALTH_COMPONENT_YAW_MOTOR) ||
+        (component == APP_HEALTH_COMPONENT_PITCH_MOTOR) ||
+        (component == APP_HEALTH_COMPONENT_VISION)) *enabled = false;
+#endif
+#if !APP_CAN_ENABLED
+    if (component == APP_HEALTH_COMPONENT_CAN) *enabled = false;
+#endif
+    return ERR_OK;
+}
 
 static int publish_stale(AppHealth_Component_t component)
 {
@@ -116,15 +144,17 @@ int AppHealth_Service(void)
     uint32_t now_ms;
     uint8_t component;
     bool critical_healthy = true;
+    bool enabled;
     int ret;
 
     if (!G_health_initialized) return ERR_NOT_INIT;
     ret = SysTime_GetMs(&now_ms);
     if (ret != ERR_OK) return ret;
     for (component = 0U; component < APP_HEALTH_COMPONENT_COUNT; component++) {
-#if !APP_CAN_ENABLED
-        if (component == APP_HEALTH_COMPONENT_CAN) continue;
-#endif
+        ret = get_component_enabled((AppHealth_Component_t)component,
+                                    &enabled);
+        if (ret != ERR_OK) return ret;
+        if (!enabled) continue;
         ret = check_component((AppHealth_Component_t)component, now_ms,
                               &critical_healthy);
         if (ret != ERR_OK) return ret;

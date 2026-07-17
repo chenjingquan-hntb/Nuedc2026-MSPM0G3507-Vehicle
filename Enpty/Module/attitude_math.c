@@ -10,8 +10,46 @@
 
 #include "attitude_math.h"
 #include "Config/config_errors.h"
+#include "Config/config_params.h"
 
 #define ATTITUDE_MATH_NORM_MIN  0.000001f
+
+int AttitudeMath_CalculateVectorNorm(const Attitude_Vector_t *vector,
+                                     float *norm)
+{
+    if ((vector == NULL) || (norm == NULL)) {
+        return ERR_PARAM;
+    }
+    *norm = sqrtf((vector->x * vector->x) + (vector->y * vector->y)
+                  + (vector->z * vector->z));
+    return ERR_OK;
+}
+
+int AttitudeMath_CalculateAccelWeight(const Attitude_Vector_t *accel_mg,
+                                      float *accel_norm, float *weight)
+{
+    float deviation_mg;
+    int ret;
+
+    if ((accel_mg == NULL) || (accel_norm == NULL) || (weight == NULL)) {
+        return ERR_PARAM;
+    }
+    ret = AttitudeMath_CalculateVectorNorm(accel_mg, accel_norm);
+    if (ret != ERR_OK) {
+        return ret;
+    }
+    deviation_mg = fabsf(*accel_norm - ATTITUDE_GRAVITY_MG);
+    if (deviation_mg <= ATTITUDE_ACCEL_FULL_WEIGHT_MG) {
+        *weight = 1.0f;
+    } else if (deviation_mg >= ATTITUDE_ACCEL_REJECT_MG) {
+        *weight = 0.0f;
+    } else {
+        *weight = (ATTITUDE_ACCEL_REJECT_MG - deviation_mg)
+                  / (ATTITUDE_ACCEL_REJECT_MG
+                     - ATTITUDE_ACCEL_FULL_WEIGHT_MG);
+    }
+    return ERR_OK;
+}
 
 int AttitudeMath_NormalizeQuaternion(Attitude_Quaternion_t *quaternion)
 {

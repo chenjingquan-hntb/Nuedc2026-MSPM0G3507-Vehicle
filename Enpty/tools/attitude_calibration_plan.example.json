@@ -1,0 +1,17 @@
+{
+  "sample_rate_hz": 20.0,
+  "stationary_segments": [
+    {"start_s": 10.0, "end_s": 40.0},
+    {"start_s": 80.0, "end_s": 110.0},
+    {"start_s": 150.0, "end_s": 180.0}
+  ],
+  "rate_segments": [
+    {"start_s": 210.0, "end_s": 220.0, "axis": "z", "reference_dps": 90.0},
+    {"start_s": 230.0, "end_s": 240.0, "axis": "z", "reference_dps": -90.0},
+    {"start_s": 250.0, "end_s": 260.0, "axis": "z", "reference_dps": 360.0},
+    {"start_s": 270.0, "end_s": 280.0, "axis": "z", "reference_dps": -360.0}
+  ],
+  "validation_segments": [
+    {"start_s": 300.0, "end_s": 320.0, "axis": "z", "reference_turns": 10.0}
+  ]
+}

@@ -13,6 +13,27 @@
 #include "attitude.h"
 
 /**
+ * @brief   计算三维向量模长
+ * @param   vector: 输入向量
+ * @param   norm: [out] 向量模长
+ * @retval  ERR_OK: 成功
+ * @retval  ERR_PARAM: 任一指针为 NULL
+ */
+int AttitudeMath_CalculateVectorNorm(const Attitude_Vector_t *vector,
+                                     float *norm);
+
+/**
+ * @brief   根据加速度模长计算重力校正可信度
+ * @param   accel_mg: 三轴加速度，单位为 mg
+ * @param   accel_norm: [out] 加速度模长，单位为 mg
+ * @param   weight: [out] 重力校正权重，范围 [0, 1]
+ * @retval  ERR_OK: 成功
+ * @retval  ERR_PARAM: 任一指针为 NULL
+ */
+int AttitudeMath_CalculateAccelWeight(const Attitude_Vector_t *accel_mg,
+                                      float *accel_norm, float *weight);
+
+/**
  * @brief   归一化四元数
  * @param   quaternion: [in/out] 待归一化四元数
  * @retval  ERR_OK: 成功
