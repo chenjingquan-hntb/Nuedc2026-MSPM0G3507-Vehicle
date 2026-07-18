@@ -31,10 +31,11 @@ typedef struct {
     Attitude_Vector_t angular_rate_dps;
     int16_t vision_error_x_px;
     int16_t vision_error_y_px;
-    uint32_t timestamp_ms;
     uint32_t imu_timestamp_ms;
     uint32_t imu_sequence;
     uint32_t vision_sequence;
+    uint32_t vision_received_ms;
+    uint16_t vision_source_age_ms;
     uint8_t vision_confidence;
     bool attitude_ready;
     bool target_valid;

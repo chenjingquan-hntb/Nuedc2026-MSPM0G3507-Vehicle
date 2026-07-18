@@ -83,6 +83,29 @@ def relative_body_rotation(
     return multiply_quaternion(to_inverse, from_rotation)
 
 
+def rotate_vector(quaternion: list[float], vector: list[float]) -> list[float]:
+    """Rotate a vector with the same optimized formula used by the firmware."""
+    w, x, y, z = quaternion
+    vx, vy, vz = vector
+    cross = [(y * vz) - (z * vy), (z * vx) - (x * vz),
+             (x * vy) - (y * vx)]
+    second = [(y * cross[2]) - (z * cross[1]),
+              (z * cross[0]) - (x * cross[2]),
+              (x * cross[1]) - (y * cross[0])]
+    return [value + (2.0 * w * first) + (2.0 * second_value)
+            for value, first, second_value in zip(vector, cross, second)]
+
+
+def camera_relative_rotation(
+    body_rotation: list[float], body_to_camera: list[float]
+) -> list[float]:
+    camera_to_body = [body_to_camera[0], -body_to_camera[1],
+                      -body_to_camera[2], -body_to_camera[3]]
+    return multiply_quaternion(
+        multiply_quaternion(body_to_camera, body_rotation), camera_to_body
+    )
+
+
 def timestamp_after(left_ms: int, right_ms: int) -> bool:
     delta_ms = (left_ms - right_ms) & UINT32_MASK
     return delta_ms != 0 and delta_ms < UINT32_HALF_RANGE
@@ -870,6 +893,54 @@ def run_self_tests() -> dict[str, dict[str, float]]:
         "reversal_error_deg": abs(reversal_yaw_deg),
         "combined_axis_error_deg": combined_error_deg,
         "timestamp_wrap_error_deg": wrap_error_deg,
+    }
+
+    body_to_camera = [math.sqrt(0.5), -math.sqrt(0.5), 0.0, 0.0]
+    delay_errors: dict[str, float] = {}
+    baseline_errors: dict[str, float] = {}
+    vision_history = build_gyro_history(
+        5000, [[0.0, 0.0, 90.0]] * 60, 0.002, [0.0, 0.0, 90.0]
+    )
+    for interval_ms in (20, 50, 100):
+        body_relative = query_gyro_history(
+            vision_history, 5120 - interval_ms, 5120
+        )
+        camera_relative = camera_relative_rotation(
+            body_relative, body_to_camera
+        )
+        ray_now = rotate_vector(camera_relative, [0.0, 0.0, 1.0])
+        yaw_error_deg = math.degrees(math.atan2(ray_now[0], ray_now[2]))
+        expected_deg = -0.09 * interval_ms
+        delay_errors[f"{interval_ms}ms_error_deg"] = abs(
+            yaw_error_deg - expected_deg
+        )
+        baseline_errors[f"{interval_ms}ms_baseline_error_deg"] = abs(
+            expected_deg
+        )
+        if delay_errors[f"{interval_ms}ms_error_deg"] > 0.20:
+            raise AssertionError(
+                f"vision delay compensation error {interval_ms} ms: "
+                f"{delay_errors[f'{interval_ms}ms_error_deg']}"
+            )
+
+    pitch_history = build_gyro_history(
+        6000, [[45.0, 0.0, 0.0]] * 50, 0.002, [45.0, 0.0, 0.0]
+    )
+    pitch_body_relative = query_gyro_history(pitch_history, 6000, 6100)
+    pitch_camera_relative = camera_relative_rotation(
+        pitch_body_relative, body_to_camera
+    )
+    pitch_ray = rotate_vector(pitch_camera_relative, [0.0, 0.0, 1.0])
+    pitch_error_deg = math.degrees(math.atan2(pitch_ray[1], pitch_ray[2]))
+    pitch_axis_error_deg = abs(pitch_error_deg - 4.5)
+    if pitch_axis_error_deg > 0.20:
+        raise AssertionError(
+            f"vision pitch mounting error {pitch_axis_error_deg}"
+        )
+    results["vision_delay_compensation"] = {
+        **delay_errors,
+        **baseline_errors,
+        "pitch_axis_error_deg": pitch_axis_error_deg,
     }
     return results
 

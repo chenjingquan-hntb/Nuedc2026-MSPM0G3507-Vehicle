@@ -10,6 +10,7 @@
 #include <stddef.h>
 
 #include "App/app_gimbal_imu.h"
+#include "App/app_gimbal_target.h"
 #include "App/app_health.h"
 #include "BSP/bsp_can.h"
 #include "BSP/bsp_i2c.h"
@@ -59,6 +60,8 @@ static int initialize_non_can_services(bool *oled_degraded)
     if (ret != ERR_OK) return ret;
     ret = AppGimbalImu_Init();
     if (ret != ERR_OK) return ret;
+    ret = AppGimbalTarget_Init();
+    if (ret != ERR_OK) return ret;
     ret = Oled_Init();
     *oled_degraded = (ret != ERR_OK);
     return AppHealth_Init();
@@ -104,6 +107,7 @@ int AppGimbalRuntimeServices_DeInit(void)
 
     (void)record_first_error(AppHealth_DeInit(), &first_error);
     (void)record_first_error(Oled_DeInit(), &first_error);
+    (void)record_first_error(AppGimbalTarget_DeInit(), &first_error);
     (void)record_first_error(AppGimbalImu_DeInit(), &first_error);
     (void)record_first_error(Attitude_DeInit(), &first_error);
     (void)record_first_error(Imu_DeInit(), &first_error);

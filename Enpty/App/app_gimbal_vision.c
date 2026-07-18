@@ -30,6 +30,8 @@ static int update_snapshot(const VisionComm_Status_t *status,
     snapshot->vision_error_x_px = target.error_x_px;
     snapshot->vision_error_y_px = target.error_y_px;
     snapshot->vision_sequence = target.sequence;
+    snapshot->vision_received_ms = target.received_ms;
+    snapshot->vision_source_age_ms = target.source_age_ms;
     snapshot->vision_confidence = target.confidence;
     snapshot->target_valid = target.valid && !status->stale;
     return ERR_OK;

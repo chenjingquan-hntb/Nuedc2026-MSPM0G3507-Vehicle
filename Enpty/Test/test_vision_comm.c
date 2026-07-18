@@ -132,7 +132,8 @@ static int test_split_frame(void)
     ret = VisionComm_GetTarget(&target);
     if (ret != ERR_OK) return ret;
     if ((target.sequence != 1U) || (target.error_x_px != 120) ||
-        (target.error_y_px != -45) || !target.valid) return ERR_FAULT;
+        (target.error_y_px != -45) || (target.source_age_ms != 5U) ||
+        (target.received_ms != 11U) || !target.valid) return ERR_FAULT;
     return VisionComm_SelfTest();
 }
 

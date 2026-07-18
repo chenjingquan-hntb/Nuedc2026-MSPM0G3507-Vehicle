@@ -24,6 +24,7 @@
 #include "Test/test_app.h"
 #include "Test/test_can.h"
 #include "Test/test_debug.h"
+#include "Test/test_gimbal_target.h"
 #include "Test/test_line_sensor.h"
 #include "Test/test_oled.h"
 #include "Test/test_qd4310.h"
@@ -42,6 +43,7 @@ static int run_tests(void)
     if (ret == ERR_OK) ret = Test_Debug_RunAll();
     if (ret == ERR_OK) ret = Test_UART_RunAll();
     if (ret == ERR_OK) ret = Test_VisionComm_RunAll();
+    if (ret == ERR_OK) ret = Test_GimbalTarget_RunAll();
     if (ret == ERR_OK) ret = Test_Scheduler_RunAll();
     if (ret == ERR_OK) ret = Test_App_RunAll();
     return ret;

@@ -83,7 +83,6 @@ static int update_snapshot(const Imu_Sample_t *sample,
     snapshot->attitude_ready = status.ready;
     snapshot->imu_sequence = sample->sequence;
     snapshot->imu_timestamp_ms = sample->timestamp_ms;
-    snapshot->timestamp_ms = sample->timestamp_ms;
     if (!status.ready) return ERR_OK;
     ret = Attitude_GetEuler(&snapshot->attitude_deg);
     if (ret != ERR_OK) return ret;
