@@ -289,7 +289,7 @@ omega = gyro_scale * (gyro_raw - effective_bias)
 - 绝对欧拉角差；
 - 视觉误差反向修正 IMU 历史。
 
-每个有效 IMU 样本将 `omega * actual_dt` 积分到累计 gyro-only 四元数，然后写入环形历史。
+每个有效 IMU 样本使用相邻两帧修正角速度的梯形均值 `0.5 * (omega_prev + omega_now) * actual_dt` 积分到累计 gyro-only 四元数，然后写入环形历史。启动校准完成时以前一角速度为零建立历史基线；时间或 sequence 断裂后重新建立基线，禁止跨断点查询。
 
 ### 8.4 公共查询接口
 
@@ -802,7 +802,7 @@ tools/attitude_reference.py
 任务：
 
 - 实现固定容量历史。
-- 使用 bias/scale 修正角速度更新累计四元数。
+- 使用 bias/scale 修正角速度，并以相邻样本梯形积分更新累计四元数。
 - 实现相对旋转查询、插值、年龄和回绕检查。
 - 历史完全独立于绝对欧拉角和 stationary 置零。
 

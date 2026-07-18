@@ -36,6 +36,7 @@ typedef struct {
     float temperature_c;
     float dt_s;
     uint32_t timestamp_ms;
+    uint32_t sequence;
 } Attitude_Sample_t;
 
 /** body 到 world 的单位四元数 */
@@ -158,6 +159,21 @@ int Attitude_GetGyroBias(Attitude_Vector_t *bias_dps);
  * @note    该值不应用零角速率置零，适合作为云台角速度内环反馈。
  */
 int Attitude_GetAngularRate(Attitude_Vector_t *angular_rate_dps);
+
+/**
+ * @brief   查询从较早 BMI088 body 坐标到较晚 body 坐标的 gyro-only 旋转
+ * @param   from_timestamp_ms: source body 对应的 IMU 时间戳
+ * @param   to_timestamp_ms: destination body 对应的 IMU 时间戳
+ * @param   rotation: [out] source body 到 destination body 的主动旋转
+ * @retval  ERR_OK: 成功
+ * @retval  ERR_RANGE: 时间方向错误或间隔超过历史窗口
+ * @retval  ERR_BUSY: 历史尚未覆盖请求时刻
+ * @retval  ERR_TIMING: 请求跨越样本或时间断点
+ * @note    该接口不包含相机安装旋转，也不依赖绝对欧拉角。
+ */
+int Attitude_GetRelativeRotation(uint32_t from_timestamp_ms,
+                                 uint32_t to_timestamp_ms,
+                                 Attitude_Quaternion_t *rotation);
 
 /**
  * @brief   获取校准和静止检测状态

@@ -8,6 +8,7 @@
 #include <stddef.h>
 #include "attitude.h"
 #include "attitude_calibration.h"
+#include "attitude_history.h"
 #include "attitude_math.h"
 #include "attitude_profile.h"
 #include "attitude_temperature.h"
@@ -16,7 +17,6 @@
 #define ATTITUDE_PI                         3.14159265358979323846f
 #define ATTITUDE_RAD_TO_DEG                 (180.0f / ATTITUDE_PI)
 #define ATTITUDE_DEG_TO_RAD                 (ATTITUDE_PI / 180.0f)
-
 /** 模块内部唯一状态，避免向头文件暴露可变全局量。 */
 typedef struct {
     bool initialized;
@@ -44,9 +44,12 @@ static Attitude_State_t G_attitude_state;
 /** @brief 清空运行状态并建立合法单位四元数。 */
 static int reset_runtime_state(void)
 {
+    int ret;
     G_attitude_state = (Attitude_State_t){0};
     G_attitude_state.quaternion.w = 1.0f;
-    return AttitudeCalibration_Init(&G_attitude_state.calibration);
+    ret = AttitudeCalibration_Init(&G_attitude_state.calibration);
+    if (ret != ERR_OK) return ret;
+    return AttitudeHistory_Init();
 }
 /** @brief 校验一帧输入，防止非有限值污染持久状态。 */
 static int validate_sample(const Attitude_Sample_t *sample)
@@ -90,11 +93,12 @@ static int update_motion_filter(const Attitude_Sample_t *sample)
     return ERR_OK;
 }
 /** @brief Commit one completed startup calibration window. */
-static int complete_calibration(const AttitudeCalibration_Result_t *result)
+static int complete_calibration(const AttitudeCalibration_Result_t *result,
+                                const Attitude_Sample_t *sample)
 {
     int ret;
 
-    if (result == NULL) return ERR_PARAM;
+    if ((result == NULL) || (sample == NULL)) return ERR_PARAM;
     G_attitude_state.gyro_bias_dps = result->gyro_bias_dps;
     G_attitude_state.last_temperature_c = result->temperature_mean_c;
     ret = AttitudeMath_AlignFromAccel(&result->accel_mean_mg,
@@ -106,7 +110,7 @@ static int complete_calibration(const AttitudeCalibration_Result_t *result)
     G_attitude_state.ready = true;
     G_attitude_state.stationary = true;
     G_attitude_state.stationary_confidence = 1.0f;
-    return ERR_OK;
+    return AttitudeHistory_Seed(sample->timestamp_ms, sample->sequence);
 }
 
 /** @brief Gate and accumulate the startup stationary calibration. */
@@ -123,7 +127,24 @@ static int update_calibration(const Attitude_Sample_t *sample,
     ret = AttitudeCalibration_Update(&G_attitude_state.calibration, sample,
         accel_weight, motion_expected, &result);
     if (ret != ERR_OK) return ret;
-    return result.complete ? complete_calibration(&result) : ERR_OK;
+    return result.complete ? complete_calibration(&result, sample) : ERR_OK;
+}
+
+/** @brief Store gyro-only motion before stationary logic can suppress it. */
+static int update_rotation_history(const Attitude_Sample_t *sample)
+{
+#if (ATTITUDE_ACTIVE_PROFILE == ATTITUDE_PROFILE_GIMBAL)
+    Attitude_Vector_t angular_rate_dps;
+    int ret;
+    if (sample == NULL) return ERR_PARAM;
+    ret = Attitude_GetAngularRate(&angular_rate_dps);
+    if (ret != ERR_OK) return ret;
+    return AttitudeHistory_Update(sample->timestamp_ms, sample->sequence,
+                                  &angular_rate_dps, sample->dt_s);
+#else
+    (void)sample;
+    return ERR_OK;
+#endif
 }
 /** @brief 用传感器候选状态推进带迟滞的静止置信度。 */
 static int update_stationary_confidence(const Attitude_Sample_t *sample,
@@ -360,6 +381,8 @@ int Attitude_Update(const Attitude_Sample_t *sample)
     ret = AttitudeProfile_UpdateAngularRate(&sample->gyro_dps,
         &context.gyro_bias_dps);
     if (ret != ERR_OK) return ret;
+    ret = update_rotation_history(sample);
+    if (ret != ERR_OK) return ret;
     context.was_stationary = G_attitude_state.stationary;
     ret = update_stationary_state(sample, &context);
     if (ret != ERR_OK) {
@@ -426,6 +449,16 @@ int Attitude_GetGyroBias(Attitude_Vector_t *bias_dps)
     return AttitudeTemperature_Predict(&G_attitude_state.temperature_model,
         G_attitude_state.last_temperature_c,
         &G_attitude_state.gyro_bias_dps, bias_dps);
+}
+int Attitude_GetRelativeRotation(uint32_t from_timestamp_ms,
+                                 uint32_t to_timestamp_ms,
+                                 Attitude_Quaternion_t *rotation)
+{
+    if (rotation == NULL) return ERR_PARAM;
+    if (!G_attitude_state.initialized) return ERR_NOT_INIT;
+    if (!G_attitude_state.ready) return ERR_BUSY;
+    return AttitudeHistory_GetRelativeRotation(from_timestamp_ms,
+        to_timestamp_ms, rotation);
 }
 int Attitude_GetStatus(Attitude_Status_t *status)
 {

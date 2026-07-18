@@ -63,6 +63,7 @@ static int update_attitude(const Imu_Sample_t *imu_sample, float dt_s)
     sample.temperature_c = imu_sample->temperature_c;
     sample.dt_s = dt_s;
     sample.timestamp_ms = imu_sample->timestamp_ms;
+    sample.sequence = imu_sample->sequence;
     return Attitude_Update(&sample);
 }
 

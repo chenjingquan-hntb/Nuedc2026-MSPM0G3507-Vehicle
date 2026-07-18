@@ -33,6 +33,8 @@ TEMPERATURE_SLOPE_MAX_DPS_PER_C = 0.5
 TEMPERATURE_EXTRAPOLATION_MAX_C = 2.0
 PROFILE_VEHICLE = "vehicle"
 PROFILE_GIMBAL = "gimbal"
+UINT32_MASK = 0xFFFFFFFF
+UINT32_HALF_RANGE = 0x80000000
 
 
 def vector_norm(vector: Iterable[float]) -> float:
@@ -60,6 +62,103 @@ def integrate_quaternion(
     return normalize_quaternion(
         [value + (delta * dt_s) for value, delta in zip(quaternion, derivative)]
     )
+
+
+def multiply_quaternion(left: list[float], right: list[float]) -> list[float]:
+    lw, lx, ly, lz = left
+    rw, rx, ry, rz = right
+    return normalize_quaternion([
+        (lw * rw) - (lx * rx) - (ly * ry) - (lz * rz),
+        (lw * rx) + (lx * rw) + (ly * rz) - (lz * ry),
+        (lw * ry) - (lx * rz) + (ly * rw) + (lz * rx),
+        (lw * rz) + (lx * ry) - (ly * rx) + (lz * rw),
+    ])
+
+
+def relative_body_rotation(
+    from_rotation: list[float], to_rotation: list[float]
+) -> list[float]:
+    to_inverse = [to_rotation[0], -to_rotation[1],
+                  -to_rotation[2], -to_rotation[3]]
+    return multiply_quaternion(to_inverse, from_rotation)
+
+
+def timestamp_after(left_ms: int, right_ms: int) -> bool:
+    delta_ms = (left_ms - right_ms) & UINT32_MASK
+    return delta_ms != 0 and delta_ms < UINT32_HALF_RANGE
+
+
+def interpolate_quaternion(
+    left: list[float], right: list[float], alpha: float
+) -> list[float]:
+    dot = sum(a * b for a, b in zip(left, right))
+    adjusted = [-value for value in right] if dot < 0.0 else right
+    return normalize_quaternion([
+        a + (alpha * (b - a)) for a, b in zip(left, adjusted)
+    ])
+
+
+def history_rotation_at(
+    entries: list[tuple[int, list[float]]], timestamp_ms: int
+) -> list[float]:
+    if timestamp_after(entries[0][0], timestamp_ms):
+        raise ValueError("history does not cover requested timestamp")
+    if timestamp_after(timestamp_ms, entries[-1][0]):
+        raise ValueError("history does not cover requested timestamp")
+    left_time, left_rotation = entries[0]
+    if timestamp_ms == left_time:
+        return list(left_rotation)
+    for right_time, right_rotation in entries[1:]:
+        if timestamp_ms == right_time:
+            return list(right_rotation)
+        if timestamp_after(right_time, timestamp_ms):
+            interval_ms = (right_time - left_time) & UINT32_MASK
+            offset_ms = (timestamp_ms - left_time) & UINT32_MASK
+            return interpolate_quaternion(
+                left_rotation, right_rotation, offset_ms / interval_ms
+            )
+        left_time, left_rotation = right_time, right_rotation
+    raise ValueError("history lookup failed")
+
+
+def build_gyro_history(
+    start_timestamp_ms: int, rates_dps: list[list[float]], dt_s: float,
+    initial_rate_dps: list[float] | None = None
+) -> list[tuple[int, list[float]]]:
+    timestamp_ms = start_timestamp_ms
+    rotation = [1.0, 0.0, 0.0, 0.0]
+    previous_rate = ([0.0, 0.0, 0.0] if initial_rate_dps is None
+                     else list(initial_rate_dps))
+    entries = [(timestamp_ms, list(rotation))]
+    step_ms = round(dt_s * 1000.0)
+    for rate_dps in rates_dps:
+        average_rate = [
+            0.5 * (previous + current)
+            for previous, current in zip(previous_rate, rate_dps)
+        ]
+        rotation = integrate_quaternion(
+            rotation, [math.radians(value) for value in average_rate], dt_s
+        )
+        timestamp_ms = (timestamp_ms + step_ms) & UINT32_MASK
+        entries.append((timestamp_ms, list(rotation)))
+        previous_rate = list(rate_dps)
+    return entries
+
+
+def query_gyro_history(
+    entries: list[tuple[int, list[float]]], from_ms: int, to_ms: int
+) -> list[float]:
+    interval_ms = (to_ms - from_ms) & UINT32_MASK
+    if interval_ms >= UINT32_HALF_RANGE or interval_ms > 120:
+        raise ValueError("relative rotation interval out of range")
+    from_rotation = history_rotation_at(entries, from_ms)
+    to_rotation = history_rotation_at(entries, to_ms)
+    return relative_body_rotation(from_rotation, to_rotation)
+
+
+def quaternion_error_deg(left: list[float], right: list[float]) -> float:
+    dot = abs(sum(a * b for a, b in zip(left, right)))
+    return math.degrees(2.0 * math.acos(max(-1.0, min(1.0, dot))))
 
 
 def gravity_in_body(quaternion: list[float]) -> list[float]:
@@ -677,6 +776,101 @@ def run_self_tests() -> dict[str, dict[str, float]]:
     }
     if actual_error_deg > 1.0e-9 or fixed_error_deg < 1.0:
         raise AssertionError(f"variable dt regression failed: {results['variable_dt_timing']}")
+
+    steady_rate = [0.0, 0.0, 90.0]
+    steady_history = build_gyro_history(
+        5000, [steady_rate] * 60, 0.002, steady_rate
+    )
+    steady_errors: dict[str, float] = {}
+    for interval_ms in (20, 50, 100):
+        relative = query_gyro_history(
+            steady_history, 5120 - interval_ms, 5120
+        )
+        relative_yaw_deg = math.degrees(
+            2.0 * math.atan2(relative[3], relative[0])
+        )
+        error_deg = abs(relative_yaw_deg + (90.0 * interval_ms * 0.001))
+        steady_errors[f"{interval_ms}ms_error_deg"] = error_deg
+        if error_deg > 0.05:
+            raise AssertionError(f"steady history error: {steady_errors}")
+    interpolated = query_gyro_history(steady_history, 5021, 5119)
+    interpolated_yaw_deg = math.degrees(
+        2.0 * math.atan2(interpolated[3], interpolated[0])
+    )
+    interpolation_error_deg = abs(interpolated_yaw_deg + 8.82)
+    if interpolation_error_deg > 0.05:
+        raise AssertionError(f"history interpolation error {interpolation_error_deg}")
+
+    acceleration = 4000.0
+    acceleration_rates = [
+        [0.0, 0.0, acceleration * index * 0.002]
+        for index in range(1, 26)
+    ]
+    acceleration_history = build_gyro_history(
+        6000, acceleration_rates, 0.002
+    )
+    acceleration_relative = query_gyro_history(
+        acceleration_history, 6000, 6050
+    )
+    acceleration_yaw_deg = math.degrees(2.0 * math.atan2(
+        acceleration_relative[3], acceleration_relative[0]
+    ))
+    acceleration_error_deg = abs(acceleration_yaw_deg + 5.0)
+    if acceleration_error_deg > 0.10:
+        raise AssertionError(f"acceleration history error {acceleration_error_deg}")
+
+    reversal_rates = [
+        [0.0, 0.0, 100.0 - (4000.0 * index * 0.002)]
+        for index in range(1, 26)
+    ]
+    reversal_history = build_gyro_history(
+        7000, reversal_rates, 0.002, [0.0, 0.0, 100.0]
+    )
+    reversal_relative = query_gyro_history(reversal_history, 7000, 7050)
+    reversal_yaw_deg = math.degrees(2.0 * math.atan2(
+        reversal_relative[3], reversal_relative[0]
+    ))
+    if abs(reversal_yaw_deg) > 0.10:
+        raise AssertionError(f"reversal history error {reversal_yaw_deg}")
+
+    combined_rate = [30.0, 45.0, 60.0]
+    combined_history = build_gyro_history(
+        8000, [combined_rate] * 50, 0.002, combined_rate
+    )
+    combined_relative = query_gyro_history(combined_history, 8020, 8100)
+    reference_delta = [1.0, 0.0, 0.0, 0.0]
+    for _index in range(8000):
+        reference_delta = integrate_quaternion(
+            reference_delta,
+            [math.radians(value) for value in combined_rate], 0.00001
+        )
+    combined_expected = [reference_delta[0], -reference_delta[1],
+                         -reference_delta[2], -reference_delta[3]]
+    combined_error_deg = quaternion_error_deg(
+        combined_relative, combined_expected
+    )
+    if combined_error_deg > 0.15:
+        raise AssertionError(f"combined-axis history error {combined_error_deg}")
+
+    wrap_start_ms = (UINT32_MASK - 40) & UINT32_MASK
+    wrap_history = build_gyro_history(
+        wrap_start_ms, [steady_rate] * 60, 0.002, steady_rate
+    )
+    wrap_relative = query_gyro_history(wrap_history, UINT32_MASK - 20, 39)
+    wrap_yaw_deg = math.degrees(2.0 * math.atan2(
+        wrap_relative[3], wrap_relative[0]
+    ))
+    wrap_error_deg = abs(wrap_yaw_deg + 5.4)
+    if wrap_error_deg > 0.05:
+        raise AssertionError(f"timestamp wrap history error {wrap_error_deg}")
+    results["gyro_only_relative_rotation"] = {
+        **steady_errors,
+        "interpolation_error_deg": interpolation_error_deg,
+        "acceleration_error_deg": acceleration_error_deg,
+        "reversal_error_deg": abs(reversal_yaw_deg),
+        "combined_axis_error_deg": combined_error_deg,
+        "timestamp_wrap_error_deg": wrap_error_deg,
+    }
     return results
 
 
