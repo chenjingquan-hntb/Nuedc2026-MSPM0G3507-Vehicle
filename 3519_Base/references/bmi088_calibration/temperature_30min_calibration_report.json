@@ -1,0 +1,82 @@
+{
+  "source_file": "F:/微信文件/xwechat_files/wxid_5bfkf4gm1is122_3f25/msg/file/2026-07/温度30分钟.txt",
+  "source_sha256": "43EA29E77BCB55CE5231884DA88F8157DE92E67A4B1AF1B8A399C24E57DA0DCC",
+  "telemetry": {
+    "format": "JustFloat float32[10] + 00 00 80 7F",
+    "sample_rate_hz": 10.0,
+    "valid_frames": 16515,
+    "estimated_duration_minutes": 27.525,
+    "tail_count": 16518,
+    "rejected_payloads": 3,
+    "rejected_rows": 0
+  },
+  "data_quality": {
+    "temperature_min_c": 26.625,
+    "temperature_max_c": 32.125,
+    "temperature_span_c": 5.5,
+    "accel_outlier_frames": 552,
+    "accel_outlier_ratio": 0.03342415985467757,
+    "frames_with_accel_norm_850_to_1150_mg": 15871,
+    "usable_accel_ratio": 0.9610051468362095
+  },
+  "fit_method": {
+    "window_seconds": 30.0,
+    "accepted_window_count": 55,
+    "accel_norm_filter_mg": [850.0, 1150.0],
+    "minimum_good_frame_ratio_per_window": 0.9,
+    "validation": "four chronological thermal phases, leave-one-phase-out",
+    "reference_temperature_c": 29.68491350183544
+  },
+  "raw_gyro_linear_candidate": {
+    "function": "bias_axis(T) = bias_axis(T_ref) + slope_axis * (T - T_ref)",
+    "slope_x_dps_per_c": -0.024270521993704112,
+    "slope_y_dps_per_c": -0.012697589430908311,
+    "slope_z_dps_per_c": -0.02355179215142168,
+    "cross_validation": {
+      "x": {
+        "baseline_rmse_dps": 0.1962480710926179,
+        "corrected_rmse_dps": 0.20157981135102063,
+        "gain_ratio": -0.027175988795306246
+      },
+      "y": {
+        "baseline_rmse_dps": 0.2084789460841108,
+        "corrected_rmse_dps": 0.20878236331106195,
+        "gain_ratio": -0.0014553657843994564
+      },
+      "z": {
+        "baseline_rmse_dps": 0.3259223556160968,
+        "corrected_rmse_dps": 0.32520889811534415,
+        "gain_ratio": 0.002189659869453373
+      }
+    }
+  },
+  "yaw_drift_diagnosis": {
+    "total_unwrapped_yaw_drift_deg": -2042.272,
+    "mean_unwrapped_yaw_rate_dps": -1.236691,
+    "mean_yaw_rate_dps": -1.2324268826894091,
+    "temperature_only_model": {
+      "slope_dps_per_c": -0.058610728519131614,
+      "rmse_dps": 0.16717200700662307
+    },
+    "time_only_model": {
+      "slope_dps_per_minute": -0.022864133009445127,
+      "rmse_dps": 0.0714277122098115
+    },
+    "temperature_and_time_model": {
+      "temperature_slope_dps_per_c": 0.00552321355613328,
+      "time_slope_dps_per_minute": -0.02350553754175726,
+      "rmse_dps": 0.0710500327853423
+    }
+  },
+  "decision": {
+    "temperature_prior_ready": false,
+    "write_candidate_to_firmware": false,
+    "reason": "The raw gyro temperature slopes do not improve leave-one-phase-out validation. Yaw drift is dominated by elapsed-time-dependent bias rather than a reusable scalar temperature function.",
+    "recommended_macros": {
+      "ATTITUDE_TEMP_PRIOR_ENABLED": "0U",
+      "ATTITUDE_TEMP_PRIOR_SLOPE_X_DPS_PER_C": "0.0f",
+      "ATTITUDE_TEMP_PRIOR_SLOPE_Y_DPS_PER_C": "0.0f",
+      "ATTITUDE_TEMP_PRIOR_SLOPE_Z_DPS_PER_C": "0.0f"
+    }
+  }
+}

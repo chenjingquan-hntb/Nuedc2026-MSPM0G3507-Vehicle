@@ -1,0 +1,533 @@
+{
+  "input_directory": "D:\\workspace\\2026DS\\app\\BMI标定数据",
+  "sample_rate_hz": 20.0,
+  "decoded_files": [
+    {
+      "file": "10rpm反1(1).txt",
+      "valid_frames": 459,
+      "received_bytes": 20196,
+      "tail_count": 459,
+      "rejected_payloads": 0,
+      "rejected_rows": 0,
+      "accel_outlier_frames": 2
+    },
+    {
+      "file": "10rpm反2(1).txt",
+      "valid_frames": 448,
+      "received_bytes": 19712,
+      "tail_count": 448,
+      "rejected_payloads": 0,
+      "rejected_rows": 0,
+      "accel_outlier_frames": 12
+    },
+    {
+      "file": "10rpm正1(1).txt",
+      "valid_frames": 484,
+      "received_bytes": 21457,
+      "tail_count": 488,
+      "rejected_payloads": 4,
+      "rejected_rows": 0,
+      "accel_outlier_frames": 26
+    },
+    {
+      "file": "10rpm正2(1).txt",
+      "valid_frames": 406,
+      "received_bytes": 17864,
+      "tail_count": 406,
+      "rejected_payloads": 0,
+      "rejected_rows": 0,
+      "accel_outlier_frames": 243
+    },
+    {
+      "file": "30rpm反1.txt",
+      "valid_frames": 221,
+      "received_bytes": 9724,
+      "tail_count": 221,
+      "rejected_payloads": 0,
+      "rejected_rows": 0,
+      "accel_outlier_frames": 34
+    },
+    {
+      "file": "30rpm反2.txt",
+      "valid_frames": 197,
+      "received_bytes": 8668,
+      "tail_count": 197,
+      "rejected_payloads": 0,
+      "rejected_rows": 0,
+      "accel_outlier_frames": 3
+    },
+    {
+      "file": "30rpm正1.txt",
+      "valid_frames": 246,
+      "received_bytes": 10855,
+      "tail_count": 247,
+      "rejected_payloads": 1,
+      "rejected_rows": 0,
+      "accel_outlier_frames": 0
+    },
+    {
+      "file": "30rpm正2(1).txt",
+      "valid_frames": 204,
+      "received_bytes": 8976,
+      "tail_count": 204,
+      "rejected_payloads": 0,
+      "rejected_rows": 0,
+      "accel_outlier_frames": 2
+    },
+    {
+      "file": "50rpm反1(1).txt",
+      "valid_frames": 142,
+      "received_bytes": 6248,
+      "tail_count": 142,
+      "rejected_payloads": 0,
+      "rejected_rows": 0,
+      "accel_outlier_frames": 4
+    },
+    {
+      "file": "50rpm反2(1).txt",
+      "valid_frames": 163,
+      "received_bytes": 7172,
+      "tail_count": 163,
+      "rejected_payloads": 0,
+      "rejected_rows": 0,
+      "accel_outlier_frames": 5
+    },
+    {
+      "file": "50rpm正1(1).txt",
+      "valid_frames": 186,
+      "received_bytes": 8197,
+      "tail_count": 186,
+      "rejected_payloads": 0,
+      "rejected_rows": 0,
+      "accel_outlier_frames": 1
+    },
+    {
+      "file": "50rpm正2(1).txt",
+      "valid_frames": 178,
+      "received_bytes": 7832,
+      "tail_count": 178,
+      "rejected_payloads": 0,
+      "rejected_rows": 0,
+      "accel_outlier_frames": 0
+    },
+    {
+      "file": "低温1(1).txt",
+      "valid_frames": 1342,
+      "received_bytes": 59128,
+      "tail_count": 1343,
+      "rejected_payloads": 1,
+      "rejected_rows": 0,
+      "accel_outlier_frames": 0
+    },
+    {
+      "file": "低温2(1).txt",
+      "valid_frames": 1254,
+      "received_bytes": 55265,
+      "tail_count": 1255,
+      "rejected_payloads": 1,
+      "rejected_rows": 0,
+      "accel_outlier_frames": 0
+    },
+    {
+      "file": "低温3.txt",
+      "valid_frames": 1385,
+      "received_bytes": 60940,
+      "tail_count": 1385,
+      "rejected_payloads": 0,
+      "rejected_rows": 0,
+      "accel_outlier_frames": 0
+    },
+    {
+      "file": "常温1(1).txt",
+      "valid_frames": 1460,
+      "received_bytes": 64406,
+      "tail_count": 1463,
+      "rejected_payloads": 3,
+      "rejected_rows": 0,
+      "accel_outlier_frames": 0
+    },
+    {
+      "file": "常温2(1).txt",
+      "valid_frames": 1305,
+      "received_bytes": 57441,
+      "tail_count": 1305,
+      "rejected_payloads": 0,
+      "rejected_rows": 0,
+      "accel_outlier_frames": 0
+    },
+    {
+      "file": "常温3(1).txt",
+      "valid_frames": 1280,
+      "received_bytes": 56400,
+      "tail_count": 1281,
+      "rejected_payloads": 1,
+      "rejected_rows": 0,
+      "accel_outlier_frames": 0
+    },
+    {
+      "file": "高温1(1).txt",
+      "valid_frames": 1225,
+      "received_bytes": 53906,
+      "tail_count": 1225,
+      "rejected_payloads": 0,
+      "rejected_rows": 0,
+      "accel_outlier_frames": 0
+    },
+    {
+      "file": "高温2(1).txt",
+      "valid_frames": 1251,
+      "received_bytes": 55044,
+      "tail_count": 1251,
+      "rejected_payloads": 0,
+      "rejected_rows": 0,
+      "accel_outlier_frames": 0
+    },
+    {
+      "file": "高温3(1).txt",
+      "valid_frames": 1342,
+      "received_bytes": 59128,
+      "tail_count": 1343,
+      "rejected_payloads": 1,
+      "rejected_rows": 0,
+      "accel_outlier_frames": 0
+    },
+    {
+      "file": "高温4(1).txt",
+      "valid_frames": 1224,
+      "received_bytes": 53856,
+      "tail_count": 1224,
+      "rejected_payloads": 0,
+      "rejected_rows": 0,
+      "accel_outlier_frames": 0
+    },
+    {
+      "file": "高温5(1).txt",
+      "valid_frames": 1213,
+      "received_bytes": 53478,
+      "tail_count": 1214,
+      "rejected_payloads": 1,
+      "rejected_rows": 0,
+      "accel_outlier_frames": 0
+    },
+    {
+      "file": "高温6(1).txt",
+      "valid_frames": 1260,
+      "received_bytes": 55520,
+      "tail_count": 1261,
+      "rejected_payloads": 1,
+      "rejected_rows": 0,
+      "accel_outlier_frames": 0
+    }
+  ],
+  "temperature": {
+    "run_count": 12,
+    "window_count": 119,
+    "window_seconds": 5.0,
+    "temperature_min_c": 22.455,
+    "temperature_max_c": 41.78125,
+    "temperature_span_c": 19.32625,
+    "prior_ready": false,
+    "axes": [
+      {
+        "slope_dps_per_c": -0.002289688713473923,
+        "fit_baseline_rmse_dps": 0.3225990233382312,
+        "fit_corrected_rmse_dps": 0.32259681916499594,
+        "cross_validation": {
+          "baseline_rmse_dps": 0.3225990233382312,
+          "corrected_rmse_dps": 0.3238225566676694,
+          "gain": -0.003792737240110533,
+          "slope_min_dps_per_c": -0.03147893023936499,
+          "slope_max_dps_per_c": 0.02714346929924348
+        },
+        "ready": false
+      },
+      {
+        "slope_dps_per_c": -0.016820060260644823,
+        "fit_baseline_rmse_dps": 0.3182395215410543,
+        "fit_corrected_rmse_dps": 0.3181189242144838,
+        "cross_validation": {
+          "baseline_rmse_dps": 0.3182395215410543,
+          "corrected_rmse_dps": 0.3205350753846355,
+          "gain": -0.0072132896394048185,
+          "slope_min_dps_per_c": -0.04094313979671994,
+          "slope_max_dps_per_c": 0.03207658597997659
+        },
+        "ready": false
+      },
+      {
+        "slope_dps_per_c": -0.05478937516891922,
+        "fit_baseline_rmse_dps": 0.5397936888424752,
+        "fit_corrected_rmse_dps": 0.5390389042353205,
+        "cross_validation": {
+          "baseline_rmse_dps": 0.5397936888424752,
+          "corrected_rmse_dps": 0.5394910596495357,
+          "gain": 0.0005606386276736375,
+          "slope_min_dps_per_c": -0.07618680878751946,
+          "slope_max_dps_per_c": -0.038620970039672464
+        },
+        "ready": false
+      }
+    ],
+    "runs": [
+      {
+        "file": "低温1(1).txt",
+        "window_count": 10,
+        "temperature_span_c": 1.0749999999999993
+      },
+      {
+        "file": "低温2(1).txt",
+        "window_count": 10,
+        "temperature_span_c": 0.3249999999999993
+      },
+      {
+        "file": "低温3.txt",
+        "window_count": 11,
+        "temperature_span_c": 0.30500000000000327
+      },
+      {
+        "file": "常温1(1).txt",
+        "window_count": 11,
+        "temperature_span_c": 0.24749999999999872
+      },
+      {
+        "file": "常温2(1).txt",
+        "window_count": 10,
+        "temperature_span_c": 0.10875000000000057
+      },
+      {
+        "file": "常温3(1).txt",
+        "window_count": 10,
+        "temperature_span_c": 0.15000000000000213
+      },
+      {
+        "file": "高温1(1).txt",
+        "window_count": 9,
+        "temperature_span_c": 0.59375
+      },
+      {
+        "file": "高温2(1).txt",
+        "window_count": 10,
+        "temperature_span_c": 0.3500000000000014
+      },
+      {
+        "file": "高温3(1).txt",
+        "window_count": 10,
+        "temperature_span_c": 0.26249999999999574
+      },
+      {
+        "file": "高温4(1).txt",
+        "window_count": 9,
+        "temperature_span_c": 4.302500000000002
+      },
+      {
+        "file": "高温5(1).txt",
+        "window_count": 9,
+        "temperature_span_c": 2.049999999999997
+      },
+      {
+        "file": "高温6(1).txt",
+        "window_count": 10,
+        "temperature_span_c": 2.4437500000000014
+      }
+    ]
+  },
+  "yaw_scale": {
+    "candidate_scale": 0.9918408449316021,
+    "ready": true,
+    "minimum_fit_rpm": 30,
+    "positive_scale": 0.9915067236647866,
+    "negative_scale": 0.99217541656866,
+    "direction_scale_delta": 0.0006686929038733913,
+    "training": {
+      "run_count": 4,
+      "rmse_deg": 1.0393560211284674,
+      "mean_abs_error_deg": 0.8536984746847338,
+      "max_abs_error_deg": 1.6844820131609595,
+      "runs": [
+        {
+          "file": "30rpm反1.txt",
+          "rpm": 30,
+          "direction": "negative",
+          "trial": 1,
+          "sample_count": 221,
+          "reference_angle_deg": -1080.0,
+          "observed_angle_deg": -1088.1286470293999,
+          "raw_error_deg": -8.128647029399872,
+          "individual_scale": 0.9925297003699046,
+          "candidate_corrected_angle_deg": -1079.250436663921,
+          "candidate_error_deg": 0.7495633360790634
+        },
+        {
+          "file": "30rpm正1.txt",
+          "rpm": 30,
+          "direction": "positive",
+          "trial": 1,
+          "sample_count": 246,
+          "reference_angle_deg": 1080.0,
+          "observed_angle_deg": 1087.9166465239705,
+          "raw_error_deg": 7.916646523970485,
+          "individual_scale": 0.9927231129799649,
+          "candidate_corrected_angle_deg": 1079.0401659034899,
+          "candidate_error_deg": -0.9598340965101215
+        },
+        {
+          "file": "50rpm反1(1).txt",
+          "rpm": 50,
+          "direction": "negative",
+          "trial": 1,
+          "sample_count": 142,
+          "reference_angle_deg": -1080.0,
+          "observed_angle_deg": -1088.9054629802704,
+          "raw_error_deg": -8.905462980270386,
+          "individual_scale": 0.9918216380732477,
+          "candidate_corrected_angle_deg": -1080.0209144529888,
+          "candidate_error_deg": -0.0209144529887908
+        },
+        {
+          "file": "50rpm正1(1).txt",
+          "rpm": 50,
+          "direction": "positive",
+          "trial": 1,
+          "sample_count": 186,
+          "reference_angle_deg": 1080.0,
+          "observed_angle_deg": 1090.5827155038714,
+          "raw_error_deg": 10.58271550387144,
+          "individual_scale": 0.9902962743188333,
+          "candidate_corrected_angle_deg": 1081.684482013161,
+          "candidate_error_deg": 1.6844820131609595
+        }
+      ]
+    },
+    "validation": {
+      "run_count": 4,
+      "rmse_deg": 1.0633912415217135,
+      "mean_abs_error_deg": 0.7705893748991457,
+      "max_abs_error_deg": 1.7711116694965767,
+      "runs": [
+        {
+          "file": "30rpm反2.txt",
+          "rpm": 30,
+          "direction": "negative",
+          "trial": 2,
+          "sample_count": 197,
+          "reference_angle_deg": -1080.0,
+          "observed_angle_deg": -1088.9653160572052,
+          "raw_error_deg": -8.9653160572052,
+          "individual_scale": 0.9917671243289311,
+          "candidate_corrected_angle_deg": -1080.0802791793876,
+          "candidate_error_deg": -0.08027917938761675
+        },
+        {
+          "file": "30rpm正2(1).txt",
+          "rpm": 30,
+          "direction": "positive",
+          "trial": 2,
+          "sample_count": 204,
+          "reference_angle_deg": 1080.0,
+          "observed_angle_deg": 1087.0986951589584,
+          "raw_error_deg": 7.098695158958435,
+          "individual_scale": 0.9934700545676578,
+          "candidate_corrected_angle_deg": 1078.2288883305034,
+          "candidate_error_deg": -1.7711116694965767
+        },
+        {
+          "file": "50rpm反2(1).txt",
+          "rpm": 50,
+          "direction": "negative",
+          "trial": 2,
+          "sample_count": 163,
+          "reference_angle_deg": -1080.0,
+          "observed_angle_deg": -1087.7014408111572,
+          "raw_error_deg": -7.701440811157227,
+          "individual_scale": 0.9929195268828421,
+          "candidate_corrected_angle_deg": -1078.826716087459,
+          "candidate_error_deg": 1.17328391254091
+        },
+        {
+          "file": "50rpm正2(1).txt",
+          "rpm": 50,
+          "direction": "positive",
+          "trial": 2,
+          "sample_count": 178,
+          "reference_angle_deg": 1080.0,
+          "observed_angle_deg": 1088.9425337314606,
+          "raw_error_deg": 8.942533731460571,
+          "individual_scale": 0.9917878735980518,
+          "candidate_corrected_angle_deg": 1080.0576827381715,
+          "candidate_error_deg": 0.057682738171479286
+        }
+      ]
+    },
+    "low_speed_diagnostics": {
+      "run_count": 4,
+      "rmse_deg": 16.82076336469317,
+      "mean_abs_error_deg": 13.422209729117924,
+      "max_abs_error_deg": 28.518695144012327,
+      "runs": [
+        {
+          "file": "10rpm反1(1).txt",
+          "rpm": 10,
+          "direction": "negative",
+          "trial": 1,
+          "sample_count": 459,
+          "reference_angle_deg": -1080.0,
+          "observed_angle_deg": -1087.8371304273605,
+          "raw_error_deg": -7.837130427360535,
+          "individual_scale": 0.9927956766613751,
+          "candidate_corrected_angle_deg": -1078.9612985910426,
+          "candidate_error_deg": 1.0387014089574222
+        },
+        {
+          "file": "10rpm反2(1).txt",
+          "rpm": 10,
+          "direction": "negative",
+          "trial": 2,
+          "sample_count": 448,
+          "reference_angle_deg": -1080.0,
+          "observed_angle_deg": -1073.070637524128,
+          "raw_error_deg": 6.92936247587204,
+          "individual_scale": 1.0064575082325056,
+          "candidate_corrected_angle_deg": -1064.315287793224,
+          "candidate_error_deg": 15.684712206776112
+        },
+        {
+          "file": "10rpm正1(1).txt",
+          "rpm": 10,
+          "direction": "positive",
+          "trial": 1,
+          "sample_count": 484,
+          "reference_angle_deg": 1080.0,
+          "observed_angle_deg": 1080.368161201477,
+          "raw_error_deg": 0.3681612014770508,
+          "individual_scale": 0.9996592261650254,
+          "candidate_corrected_angle_deg": 1071.5532698432742,
+          "candidate_error_deg": -8.446730156725835
+        },
+        {
+          "file": "10rpm正2(1).txt",
+          "rpm": 10,
+          "direction": "positive",
+          "trial": 2,
+          "sample_count": 406,
+          "reference_angle_deg": 1080.0,
+          "observed_angle_deg": 1060.1310787200928,
+          "raw_error_deg": -19.868921279907227,
+          "individual_scale": 1.0187419477447026,
+          "candidate_corrected_angle_deg": 1051.4813048559877,
+          "candidate_error_deg": -28.518695144012327
+        }
+      ]
+    }
+  },
+  "config_macros": [
+    "#define ATTITUDE_TEMP_PRIOR_ENABLED 0U",
+    "#define ATTITUDE_TEMP_PRIOR_MIN_C 22.455000f",
+    "#define ATTITUDE_TEMP_PRIOR_MAX_C 41.781250f",
+    "#define ATTITUDE_TEMP_PRIOR_SLOPE_X_DPS_PER_C 0.000000000f",
+    "#define ATTITUDE_TEMP_PRIOR_SLOPE_Y_DPS_PER_C 0.000000000f",
+    "#define ATTITUDE_TEMP_PRIOR_SLOPE_Z_DPS_PER_C 0.000000000f",
+    "#define ATTITUDE_GYRO_SCALE_X 1.000000000f",
+    "#define ATTITUDE_GYRO_SCALE_Y 1.000000000f",
+    "#define ATTITUDE_GYRO_SCALE_Z 0.991840845f"
+  ]
+}

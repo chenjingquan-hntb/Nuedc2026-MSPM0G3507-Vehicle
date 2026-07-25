@@ -1,0 +1,51 @@
+{
+  "assumptions": {
+    "reference_turns": 5,
+    "reference_angle_deg": 1800.0,
+    "motion_detection": "first-to-last frame with abs(raw_gyro_z) > 30 dps, including one edge frame"
+  },
+  "firmware_scale": 0.991840845,
+  "new_runs": [
+    {
+      "file": "30rpm正(新).txt",
+      "valid_frames": 278,
+      "channel_count": 10,
+      "motion_frames": 204,
+      "motion_angle_deg": 1802.4901504516602,
+      "five_turn_error_deg": 2.4901504516601562,
+      "error_deg_per_turn": 0.49803009033203127,
+      "percent_error": 0.13834169175889757
+    },
+    {
+      "file": "30rpm反(新).txt",
+      "valid_frames": 291,
+      "channel_count": 10,
+      "motion_frames": 204,
+      "motion_angle_deg": 1799.7702630088024,
+      "five_turn_error_deg": -0.2297369911975693,
+      "error_deg_per_turn": -0.04594739823951386,
+      "percent_error": -0.012763166177642738
+    }
+  ],
+  "old_trial2_comparison": {
+    "positive_error_deg_per_turn_before_scale": 2.425151507059733,
+    "negative_error_deg_per_turn_before_scale": 3.095228910446167,
+    "mean_absolute_error_deg_per_turn_before": 2.7601902087529497,
+    "mean_absolute_error_deg_per_turn_after": 0.2719887442857726,
+    "mean_absolute_error_reduction_ratio": 0.9014601445134983,
+    "rmse_deg_per_turn_before": 2.7804497693948598,
+    "rmse_deg_per_turn_after": 0.35365600113748363,
+    "rmse_reduction_ratio": 0.8728061894768724
+  },
+  "residual": {
+    "common_error_deg_per_turn": 0.2260413460462587,
+    "direction_odd_error_deg_per_turn": 0.2719887442857726,
+    "additional_common_scale_candidate": 0.9993725013738551,
+    "combined_scale_candidate": 0.9912184662324082
+  },
+  "decision": {
+    "calibration_effective": true,
+    "change_scale_now": false,
+    "reason": "One positive/negative pair confirms a large improvement, but the remaining direction asymmetry is larger than the common scale residual. Repeat at least two more five-turn pairs before changing the scale again."
+  }
+}

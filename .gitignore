@@ -1,11 +1,15 @@
 # ============================================
-# Project Scope: only track Enpty/ folder
+# Project Scope: track the MSPM0G3519 project and shared workspace guidance
 # ============================================
 # Ignore everything at workspace root
 /*
-# Whitelist: only the CCS project folder and .gitignore
-!/Enpty/
+# Whitelist: CCS project, agent guidance, and shared launch configuration
+!/3519_Base/
 !/.gitignore
+!/AGENTS.md
+!/CLAUDE.md
+!/.theia/
+!/.theia/launch.json
 
 # ============================================
 # CCS / TI Embedded Project .gitignore
@@ -23,8 +27,8 @@ Release/
 
 # --- CCS metadata (user-specific) ---
 .metadata/
-.settings/org.eclipse.core.resources.prefs
-.settings/org.eclipse.cdt.codan.core.prefs
+**/.settings/org.eclipse.core.resources.prefs
+**/.settings/org.eclipse.cdt.codan.core.prefs
 
 # --- SysConfig generated files (generated from .syscfg) ---
 **/ti_msp_dl_config.c
@@ -56,9 +60,17 @@ Release/
 *~
 .DS_Store
 Thumbs.db
+__pycache__/
+*.pyc
+*.bak
 
 # --- Claude Code ---
 .claude/settings.local.json
 
 # --- OS ---
 Desktop.ini
+# --- Local agent / CCS integration state ---
+/3519_Base/.claude/settings.local.json
+/3519_Base/.codex/config.toml
+/3519_Base/.mcp.json
+/3519_Base/.theia/
