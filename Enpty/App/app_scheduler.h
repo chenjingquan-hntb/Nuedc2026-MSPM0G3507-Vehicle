@@ -49,13 +49,17 @@ typedef struct {
     const char       *name;          /**< 任务名称（调试用，建议 ≤16 字符） */
     AppTask_Func_t    func;          /**< 任务回调函数指针 */
     uint32_t          period_ms;     /**< 执行周期 (ms)，必须 > 0 */
-    uint32_t          offset_ms;     /**< 相位偏移 (ms) */
-    uint32_t          last_run;      /**< 上次执行 tick 值（调度器内部管理） */
-    uint32_t          run_count;     /**< 累计执行次数 */
-    uint32_t          fail_count;    /**< 连续失败次数（成功一次即清零） */
-    int               last_error;    /**< 最近一次返回值 */
+    uint32_t          offset_ms;     /**< First-run phase offset (ms) */
+    uint32_t          last_run;      /**< Last actual execution tick */
+    uint32_t          next_run;      /**< Next scheduled execution tick */
+    uint32_t          run_count;     /**< Total execution count */
+    uint32_t          fail_count;    /**< Consecutive callback failures */
+    int               last_error;    /**< Most recent callback result */
     AppTask_State_t   state;         /**< ENABLED / DISABLED */
-    uint16_t          budget_us;     /**< CPU 时间预算 (us)，0 表示不检测 */
+    uint16_t          budget_us;     /**< Runtime budget; 0 disables check */
+    uint32_t          last_exec_us;  /**< Most recent execution time */
+    uint32_t          max_exec_us;   /**< Maximum observed execution time */
+    uint32_t          budget_overrun_count; /**< Runtime budget violations */
 } AppTask_t;
 
 /* ================================================================
@@ -134,6 +138,11 @@ int AppScheduler_GetFaultInfo(const char **name_out, int *last_error_out,
  */
 void AppScheduler_GetStats(uint32_t *overrun_count, uint32_t *tick_missed,
                             uint32_t *task_count);
+
+/** Return execution-time statistics for one registered task. */
+int AppScheduler_GetTaskTiming(const char *name, uint32_t *last_exec_us_out,
+                               uint32_t *max_exec_us_out,
+                               uint32_t *budget_overrun_count_out);
 
 #ifdef __cplusplus
 }

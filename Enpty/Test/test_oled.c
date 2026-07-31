@@ -19,9 +19,10 @@ static int initialize_sample(Oled_SensorData_t *data)
 
     if (data == NULL) return ERR_PARAM;
     *data = (Oled_SensorData_t){0};
-    data->gyro_x_dps = 123.4f;
-    data->gyro_y_dps = -56.7f;
-    data->gyro_z_dps = 5.6f;
+    data->accel_x_mps2 = 1.234f;
+    data->accel_y_mps2 = -0.567f;
+    data->accel_calibration_permille = 1000U;
+    data->accel_state = OLED_ACCEL_READY;
     for (channel = 0U; channel < OLED_LINE_CHANNEL_COUNT; channel++) {
         data->line_raw[channel] = (uint16_t)(channel * 500U);
     }
@@ -77,6 +78,14 @@ static int test_range_validation(void)
     data.line_status = (Oled_LineStatus_t)(OLED_LINE_STATUS_HARDWARE_FAULT + 1);
     if (Oled_TestRenderSensorData(&data) != ERR_RANGE) return ERR_FAULT;
     data.line_status = (Oled_LineStatus_t)-1;
+    if (Oled_TestRenderSensorData(&data) != ERR_RANGE) return ERR_FAULT;
+    data.line_status = OLED_LINE_STATUS_VALID;
+    data.accel_calibration_permille = 1001U;
+    if (Oled_TestRenderSensorData(&data) != ERR_RANGE) return ERR_FAULT;
+    data.accel_calibration_permille = 1000U;
+    data.accel_state = (Oled_AccelState_t)(OLED_ACCEL_FAULT + 1);
+    if (Oled_TestRenderSensorData(&data) != ERR_RANGE) return ERR_FAULT;
+    data.accel_state = (Oled_AccelState_t)-1;
     if (Oled_TestRenderSensorData(&data) != ERR_RANGE) return ERR_FAULT;
     return ERR_OK;
 }

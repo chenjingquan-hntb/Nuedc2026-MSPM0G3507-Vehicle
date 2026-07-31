@@ -30,11 +30,11 @@
  *  BMI088 默认配置参数
  * ================================================================ */
 
-/** 加速度计量程: 0x03 = ±24g */
-#define BMI088_ACCEL_RANGE         0x03
+/** Accelerometer range: 0x01 = +/-6g. */
+#define BMI088_ACCEL_RANGE         0x01
 
-/** 加速度计 ODR 配置: 0xAC = 1600Hz, Normal mode, OSR4 */
-#define BMI088_ACCEL_CONF          0xAC
+/** Accelerometer config: 0xAA = 400Hz ODR, normal bandwidth. */
+#define BMI088_ACCEL_CONF          0xAA
 
 /** 陀螺仪量程: 0x00 = ±2000 °/s */
 #define BMI088_GYRO_RANGE          0x00

@@ -88,7 +88,8 @@ int Debug_Log(Log_Level_t level, const char *tag, const char *fmt, ...)
         *p++ = '\n';
     }
 
-    return BSP_UART_SendBuffer((uint8_t *)buf, (uint16_t)(p - buf));
+    int ret = BSP_UART_SendBuffer((uint8_t *)buf, (uint16_t)(p - buf));
+    return (ret == ERR_BUSY) ? ERR_OK : ret;
 }
 
 int Debug_LogRaw(const uint8_t *data, uint16_t len)
@@ -124,7 +125,8 @@ int Debug_Printf(const char *fmt, ...)
         written += 2;
     }
 
-    return BSP_UART_SendBuffer((uint8_t *)buf, (uint16_t)written);
+    int ret = BSP_UART_SendBuffer((uint8_t *)buf, (uint16_t)written);
+    return (ret == ERR_BUSY) ? ERR_OK : ret;
 }
 
 /* ================================================================
@@ -137,8 +139,6 @@ int Debug_SendFloat(const float *data, uint8_t count)
         return ERR_PARAM;
     }
 
-    for (uint8_t i = 0; i < count; i++) {
-        BSP_UART_SendBuffer((const uint8_t *)&data[i], sizeof(float));
-    }
-    return ERR_OK;
+    return BSP_UART_SendBuffer((const uint8_t *)data,
+                               (uint16_t)(count * sizeof(float)));
 }

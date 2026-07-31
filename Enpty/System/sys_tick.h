@@ -39,6 +39,9 @@ int AppTick_Init(void);
  */
 uint32_t AppTick_Get(void);
 
+/** Return a microsecond timestamp using the existing 1 ms hardware timer. */
+uint32_t AppTick_GetMicroseconds(void);
+
 /**
  * @brief   非阻塞延时检查 — 检测从 start_tick 起是否已经过指定毫秒数
  * @param   start_tick: 起始 tick 值 (由 AppTick_Get() 获取)

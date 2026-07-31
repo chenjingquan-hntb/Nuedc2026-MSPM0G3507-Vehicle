@@ -6,7 +6,7 @@
  *
  * @依赖层:   BSP (bsp_uart)
  * @被依赖层: App, Module, BSP (全工程)
- * @硬件资源: UART0 (PA0=TX, PA1=RX), 115200 8N1
+ * @硬件资源: UART0 (PA10=TX, PA11=RX), 115200 8N1
  *
  * @note     Debug_Log() 是工程唯一的格式化输出通道，替代 printf/sprintf
  * @note     Debug_SendFloat() 使用 VOFA+ JustFloat 协议，用于上位机可视化

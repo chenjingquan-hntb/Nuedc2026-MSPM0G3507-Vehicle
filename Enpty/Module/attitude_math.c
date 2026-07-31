@@ -9,6 +9,8 @@
 #include <stddef.h>
 
 #include "attitude_math.h"
+#include "Module/rocker_kinematics.h"
+#include "Config/config_params.h"
 #include "Config/config_errors.h"
 
 #define ATTITUDE_MATH_NORM_MIN  0.000001f
@@ -99,4 +101,83 @@ int AttitudeMath_IntegrateQuaternion(Attitude_Quaternion_t *quaternion,
     quaternion->y += derivative.y * dt_s;
     quaternion->z += derivative.z * dt_s;
     return AttitudeMath_NormalizeQuaternion(quaternion);
+}
+
+#define ROCKER_PI_F         3.14159265358979323846f
+#define ROCKER_RAD2DEG      57.29577951308232f
+#define ROCKER_DEG2RAD      (1.0f / ROCKER_RAD2DEG)
+#define ROCKER_TWO_PI_MRAD      6283U
+#define ROCKER_GEOM_EPSILON_MM  0.000001f
+
+static float rocker_clampf(float value, float lower, float upper)
+{
+    return (value < lower) ? lower : ((value > upper) ? upper : value);
+}
+
+float RockerKinematics_PipeAngleToMotorDeg(float pipe_angle_rad)
+{
+    const float frame_diagonal = sqrtf((ROCKER_FRAME_X * ROCKER_FRAME_X) +
+                                       (ROCKER_FRAME_Y * ROCKER_FRAME_Y));
+    const float frame_angle = atan2f(ROCKER_FRAME_Y, ROCKER_FRAME_X);
+    float pipe_angle = rocker_clampf(pipe_angle_rad,
+                                      -ROCKER_PIPE_ANGLE_LIMIT_RAD,
+                                      ROCKER_PIPE_ANGLE_LIMIT_RAD);
+    float a2 = frame_angle - pipe_angle;
+    float l2;
+    float a3;
+    float a4;
+    float command_rad;
+    float motor_offset_deg;
+
+    l2 = sqrtf((frame_diagonal * frame_diagonal) +
+               (ROCKER_ROCKER_LENGTH * ROCKER_ROCKER_LENGTH) -
+               (2.0f * frame_diagonal * ROCKER_ROCKER_LENGTH * cosf(a2)));
+
+    if (l2 < ROCKER_GEOM_EPSILON_MM) {
+        return ROCKER_MOTOR_ZERO_DEG;
+    }
+
+    a3 = acosf(rocker_clampf(
+        ((l2 * l2) + (ROCKER_ROCKER_LENGTH * ROCKER_ROCKER_LENGTH) -
+         (frame_diagonal * frame_diagonal)) /
+        (2.0f * l2 * ROCKER_ROCKER_LENGTH), -1.0f, 1.0f));
+    a4 = acosf(rocker_clampf(
+        ((ROCKER_CRANK_LENGTH * ROCKER_CRANK_LENGTH) + (l2 * l2) -
+         (ROCKER_COUPLER_LENGTH * ROCKER_COUPLER_LENGTH)) /
+        (2.0f * ROCKER_CRANK_LENGTH * l2), -1.0f, 1.0f));
+
+    command_rad = ROCKER_PI_F - a3 - a4 + pipe_angle;
+    motor_offset_deg = rocker_clampf(
+        ROCKER_MOTOR_DIRECTION * command_rad * ROCKER_RAD2DEG,
+        -ROCKER_MOTOR_SOFT_LIMIT_DEG,
+        ROCKER_MOTOR_SOFT_LIMIT_DEG);
+
+    return ROCKER_MOTOR_ZERO_DEG + motor_offset_deg;
+}
+
+uint16_t RockerKinematics_PipeAngleToMotorMilliRad(
+    float pipe_angle_rad)
+{
+    float motor_deg =
+        RockerKinematics_PipeAngleToMotorDeg(pipe_angle_rad);
+    float angle_mrad = motor_deg * ROCKER_DEG2RAD * 1000.0f;
+
+    if (angle_mrad < 0.0f) {
+        angle_mrad += (float)ROCKER_TWO_PI_MRAD;
+    } else if (angle_mrad >= (float)ROCKER_TWO_PI_MRAD) {
+        angle_mrad -= (float)ROCKER_TWO_PI_MRAD;
+    }
+    return (uint16_t)(angle_mrad + 0.5f);
+}
+
+float RockerKinematics_ForwardAccelToBallCompensationRad(
+    float forward_accel_mps2)
+{
+    if (!isfinite(forward_accel_mps2)) return 0.0f;
+
+    /* In the accelerating vehicle frame, the ball experiences an inertial
+     * acceleration opposite a_forward. Tilting the pipe by this angle makes
+     * the gravity component along the pipe cancel that inertial acceleration. */
+    return -atan2f(ROCKER_ACCEL_FEEDFORWARD_GAIN * forward_accel_mps2,
+                   ACCEL_GRAVITY_MPS2);
 }

@@ -37,10 +37,19 @@ typedef enum {
     OLED_LINE_STATUS_HARDWARE_FAULT,
 } Oled_LineStatus_t;
 
+typedef enum {
+    OLED_ACCEL_OFF = 0,
+    OLED_ACCEL_SETTLING,
+    OLED_ACCEL_CALIBRATING,
+    OLED_ACCEL_READY,
+    OLED_ACCEL_FAULT,
+} Oled_AccelState_t;
+
 typedef struct {
-    float gyro_x_dps;
-    float gyro_y_dps;
-    float gyro_z_dps;
+    float accel_x_mps2;
+    float accel_y_mps2;
+    uint16_t accel_calibration_permille;
+    Oled_AccelState_t accel_state;
     uint16_t line_raw[OLED_LINE_CHANNEL_COUNT];
     uint32_t line_sequence;
     int16_t line_position_0p1_mm;
@@ -84,7 +93,7 @@ int Oled_SelfTest(void);
 int Oled_ShowImuRaw(const Oled_ImuData_t *data);
 
 /**
- * @brief   Render gyro and 8-channel line data and request a refresh.
+ * @brief   Render filtered acceleration and 8-channel line data and request a refresh.
  * @param   data: stable App-composed sensor snapshot
  * @retval  ERR_OK: frame accepted
  * @retval  ERR_PARAM: data is NULL
@@ -103,6 +112,16 @@ int Oled_ShowSensorData(const Oled_SensorData_t *data);
  * @retval  ERR_NACK: display did not acknowledge
  * @retval  ERR_FAULT: controller fault
  */
+/**
+ * @brief   Render 8-line text menu to the frame buffer and request refresh.
+ * @param   lines: Array of 8 strings (one per page), NULL entries render blank.
+ * @retval  ERR_OK: frame accepted
+ * @retval  ERR_PARAM: lines is NULL
+ * @retval  ERR_NOT_INIT: module was not initialized
+ * @retval  ERR_BUSY: previous refresh still active
+ */
+int Oled_ShowMenu(const char *lines[8]);
+
 int Oled_Service(void);
 
 #ifdef INCLUDE_TESTS

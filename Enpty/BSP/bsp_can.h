@@ -37,6 +37,11 @@ typedef struct {
     bool recovering;
     bool error_passive;
     bool warning;
+    uint8_t last_error_code;
+    uint8_t activity;
+    uint8_t tx_error_count;
+    uint8_t rx_error_count;
+    uint8_t error_log_count;
     uint8_t tx_pending;
     uint8_t rx_pending;
     uint32_t tx_count;
@@ -44,6 +49,7 @@ typedef struct {
     uint32_t tx_overflow_count;
     uint32_t rx_overflow_count;
     uint32_t rejected_frame_count;
+    uint32_t protocol_error_count;
     uint32_t bus_off_count;
     uint32_t recovered_count;
 } BSP_CAN_Status_t;

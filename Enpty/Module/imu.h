@@ -16,6 +16,7 @@
 #ifndef IMU_H
 #define IMU_H
 
+#include <stdbool.h>
 #include <stdint.h>
 
 #ifdef __cplusplus
@@ -32,6 +33,13 @@ typedef struct {
     float y;
     float z;
 } Imu_Vec3_t;
+
+/** BMI088 active operating mode. */
+typedef enum {
+    IMU_MODE_OFF = 0,
+    IMU_MODE_ACCEL_ONLY,
+    IMU_MODE_FULL,
+} Imu_Mode_t;
 
 /** 加速度计量程枚举 */
 typedef enum {
@@ -64,6 +72,9 @@ typedef enum {
  */
 int Imu_Init(void);
 
+/** Initialize only the accelerometer and suspend the gyro. */
+int Imu_InitAccelOnly(void);
+
 /**
  * @brief   反初始化 — 传感器进入挂起模式
  * @retval  ERR_OK: 成功
@@ -77,6 +88,12 @@ int Imu_DeInit(void);
  */
 int Imu_SelfTest(void);
 
+/** Verify only the accelerometer die used by accel-only mode. */
+int Imu_AccelSelfTest(void);
+
+/** Return the current low-level BMI088 operating mode. */
+Imu_Mode_t Imu_GetMode(void);
+
 /* ================================================================
  *  数据读取
  * ================================================================ */
@@ -88,9 +105,12 @@ int Imu_SelfTest(void);
  * @retval  ERR_PARAM:  data 为 NULL
  * @retval  ERR_NOT_INIT: 模块未初始化
  * @note    使用突发读 (Burst Read)，三轴数据为同一次采样
- * @note    量程 ±24g, 分辨率 0.732 mg/LSB
+ * @note    Current configuration: +/-6g, approximately 0.183 mg/LSB.
  */
 int Imu_ReadAccel(Imu_Vec3_t *data);
+
+/** Poll the accelerometer new-data status bit without reading a sample. */
+int Imu_IsAccelDataReady(bool *ready);
 
 /**
  * @brief   读取三轴陀螺仪数据

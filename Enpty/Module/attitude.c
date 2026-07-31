@@ -12,6 +12,7 @@
 #include "attitude_temperature.h"
 #include "Config/config_errors.h"
 #include "Config/config_params.h"
+#include "System/sys_debug.h"
 
 #define ATTITUDE_PI                         3.14159265358979323846f
 #define ATTITUDE_RAD_TO_DEG                 (180.0f / ATTITUDE_PI)
@@ -90,6 +91,64 @@ static int validate_sample(const Attitude_Sample_t *sample)
         return ERR_RANGE;
     }
     return ERR_OK;
+}
+
+/**
+ * @brief   单次诊断日志 — 记录触发 ERR_RANGE 的具体越界值
+ * @note    限频输出，防止阻塞调度器
+ */
+static void diagnose_range_fault(const Attitude_Sample_t *sample)
+{
+    static uint32_t silent = 0U;
+    float abs_val;
+
+    silent++;
+    if (silent < 500U) return;
+    silent = 0U;
+
+    abs_val = fabsf(sample->accel_mg.x);
+    if (abs_val > ATTITUDE_ACCEL_AXIS_MAX_MG) {
+        Debug_Log(LOG_WARN, "ATT", "accel.x=%.1f mg exceeds max %.0f",
+                  (double)sample->accel_mg.x, (double)ATTITUDE_ACCEL_AXIS_MAX_MG);
+    }
+    abs_val = fabsf(sample->accel_mg.y);
+    if (abs_val > ATTITUDE_ACCEL_AXIS_MAX_MG) {
+        Debug_Log(LOG_WARN, "ATT", "accel.y=%.1f mg exceeds max %.0f",
+                  (double)sample->accel_mg.y, (double)ATTITUDE_ACCEL_AXIS_MAX_MG);
+    }
+    abs_val = fabsf(sample->accel_mg.z);
+    if (abs_val > ATTITUDE_ACCEL_AXIS_MAX_MG) {
+        Debug_Log(LOG_WARN, "ATT", "accel.z=%.1f mg exceeds max %.0f",
+                  (double)sample->accel_mg.z, (double)ATTITUDE_ACCEL_AXIS_MAX_MG);
+    }
+    abs_val = fabsf(sample->gyro_dps.x);
+    if (abs_val > ATTITUDE_GYRO_AXIS_MAX_DPS) {
+        Debug_Log(LOG_WARN, "ATT", "gyro.x=%.1f dps exceeds max %.0f",
+                  (double)sample->gyro_dps.x, (double)ATTITUDE_GYRO_AXIS_MAX_DPS);
+    }
+    abs_val = fabsf(sample->gyro_dps.y);
+    if (abs_val > ATTITUDE_GYRO_AXIS_MAX_DPS) {
+        Debug_Log(LOG_WARN, "ATT", "gyro.y=%.1f dps exceeds max %.0f",
+                  (double)sample->gyro_dps.y, (double)ATTITUDE_GYRO_AXIS_MAX_DPS);
+    }
+    abs_val = fabsf(sample->gyro_dps.z);
+    if (abs_val > ATTITUDE_GYRO_AXIS_MAX_DPS) {
+        Debug_Log(LOG_WARN, "ATT", "gyro.z=%.1f dps exceeds max %.0f",
+                  (double)sample->gyro_dps.z, (double)ATTITUDE_GYRO_AXIS_MAX_DPS);
+    }
+    if (sample->temperature_c < ATTITUDE_TEMPERATURE_MIN_C
+        || sample->temperature_c > ATTITUDE_TEMPERATURE_MAX_C) {
+        Debug_Log(LOG_WARN, "ATT", "temp=%.1f C out of [%.0f, %.0f]",
+                  (double)sample->temperature_c,
+                  (double)ATTITUDE_TEMPERATURE_MIN_C,
+                  (double)ATTITUDE_TEMPERATURE_MAX_C);
+    }
+    if (sample->dt_s < ATTITUDE_DT_MIN_S || sample->dt_s > ATTITUDE_DT_MAX_S) {
+        Debug_Log(LOG_WARN, "ATT", "dt=%.6f s out of [%.6f, %.6f]",
+                  (double)sample->dt_s,
+                  (double)ATTITUDE_DT_MIN_S,
+                  (double)ATTITUDE_DT_MAX_S);
+    }
 }
 /** @brief 按重力模长偏差计算加速度校正权重。 */
 static int calculate_accel_weight(const Attitude_Vector_t *accel_mg,
@@ -376,6 +435,7 @@ int Attitude_Update(const Attitude_Sample_t *sample)
 
     ret = validate_sample(sample);
     if (ret != ERR_OK) {
+        if (ret == ERR_RANGE) diagnose_range_fault(sample);
         return ret;
     }
     if (!G_attitude_state.initialized) {

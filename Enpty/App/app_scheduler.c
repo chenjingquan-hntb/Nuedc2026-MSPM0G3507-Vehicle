@@ -112,11 +112,16 @@ int AppScheduler_RegisterTask(const char *name, AppTask_Func_t func,
     task->period_ms  = period_ms;
     task->offset_ms  = offset_ms;
     task->last_run   = G_scheduler_last_tick;
+    task->next_run   = G_scheduler_last_tick +
+        ((offset_ms == 0U) ? period_ms : offset_ms);
     task->run_count  = 0;
     task->fail_count = 0;
     task->last_error = ERR_OK;
     task->state      = APP_TASK_ENABLED;
     task->budget_us  = budget_us;
+    task->last_exec_us = 0U;
+    task->max_exec_us = 0U;
+    task->budget_overrun_count = 0U;
 
     G_scheduler_task_count++;
 
@@ -136,7 +141,6 @@ int AppScheduler_Run(void)
     /* 检测 tick 丢失：上一轮某任务执行时间超过 1ms */
     if ((now - G_scheduler_last_tick) > 1U) {
         G_scheduler_tick_missed += (now - G_scheduler_last_tick - 1U);
-        G_scheduler_overrun_count++;
         overrun_detected = true;
     }
 
@@ -149,34 +153,54 @@ int AppScheduler_Run(void)
             continue;
         }
 
-        if ((now - task->last_run) >= task->period_ms) {
+        if ((int32_t)(now - task->next_run) >= 0) {
+            uint32_t start_us = AppTick_GetMicroseconds();
             int ret = task->func();
+            uint32_t exec_us = AppTick_GetMicroseconds() - start_us;
+            uint32_t lateness_ms = now - task->next_run;
+            uint32_t elapsed_periods =
+                (lateness_ms / task->period_ms) + 1U;
+
             task->run_count++;
             task->last_error = ret;
-            task->last_run   = now;
+            task->last_run = now;
+            task->next_run += elapsed_periods * task->period_ms;
+            task->last_exec_us = exec_us;
+            if (exec_us > task->max_exec_us) {
+                task->max_exec_us = exec_us;
+            }
+            if ((task->budget_us != 0U) &&
+                (exec_us > (uint32_t)task->budget_us)) {
+                task->budget_overrun_count++;
+                overrun_detected = true;
+            }
 
             if (ret != ERR_OK) {
-                task->fail_count++;
-                if (task->fail_count >= APP_SCHEDULER_FAULT_THRESHOLD) {
-                    G_scheduler_fault_index = i;
+                if (task->fail_count < UINT32_MAX) {
+                    task->fail_count++;
+                }
+                /* Report only when the task first crosses the threshold.
+                 * A failed task must not starve unrelated later tasks. */
+                if (task->fail_count == APP_SCHEDULER_FAULT_THRESHOLD) {
+                    if (result != ERR_FAULT) {
+                        G_scheduler_fault_index = i;
+                    }
                     result = ERR_FAULT;
                 }
             } else {
-                /* 成功一次即清零连续失败计数 */
+                /* Any successful run clears the consecutive-failure count. */
                 task->fail_count = 0;
-            }
-
-            /* 一旦触发故障立即返回，不继续执行后续任务
-             * 让上层有机会在下一轮调度前处理 */
-            if (result == ERR_FAULT) {
-                break;
             }
         }
     }
 
     G_scheduler_last_tick = now;
 
-    /* 如果本轮有 overrun 但没触发 FAULT，优先报 overrun */
+    if (overrun_detected) {
+        G_scheduler_overrun_count++;
+    }
+
+    /* Return overrun only when no task fault has higher priority. */
     if ((result == ERR_OK) && overrun_detected) {
         result = ERR_OVERRUN;
     }
@@ -200,7 +224,13 @@ int AppScheduler_EnableTask(const char *name)
     if (find_task_index(name, &index) != LOOKUP_OK) {
         return (name == NULL) ? ERR_PARAM : ERR_NOT_FOUND;
     }
-    G_scheduler_tasks[index].state = APP_TASK_ENABLED;
+    AppTask_t *task = &G_scheduler_tasks[index];
+    uint32_t now = AppTick_Get();
+
+    task->state = APP_TASK_ENABLED;
+    task->fail_count = 0U;
+    task->next_run = now +
+        ((task->offset_ms == 0U) ? task->period_ms : task->offset_ms);
     return ERR_OK;
 }
 
@@ -223,4 +253,27 @@ void AppScheduler_GetStats(uint32_t *overrun_count, uint32_t *tick_missed,
     if (overrun_count != NULL) { *overrun_count = G_scheduler_overrun_count; }
     if (tick_missed   != NULL) { *tick_missed   = G_scheduler_tick_missed; }
     if (task_count    != NULL) { *task_count    = G_scheduler_task_count; }
+}
+
+int AppScheduler_GetTaskTiming(const char *name, uint32_t *last_exec_us_out,
+                               uint32_t *max_exec_us_out,
+                               uint32_t *budget_overrun_count_out)
+{
+    uint8_t index;
+    Lookup_Result_t lookup = find_task_index(name, &index);
+
+    if (lookup == LOOKUP_BAD_PARAM) return ERR_PARAM;
+    if (lookup != LOOKUP_OK) return ERR_NOT_FOUND;
+
+    AppTask_t *task = &G_scheduler_tasks[index];
+    if (last_exec_us_out != NULL) {
+        *last_exec_us_out = task->last_exec_us;
+    }
+    if (max_exec_us_out != NULL) {
+        *max_exec_us_out = task->max_exec_us;
+    }
+    if (budget_overrun_count_out != NULL) {
+        *budget_overrun_count_out = task->budget_overrun_count;
+    }
+    return ERR_OK;
 }

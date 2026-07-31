@@ -1,16 +1,16 @@
 /**
  * @file    bsp_uart.h
- * @brief   UART 板级支持包 — 封装 UART0 阻塞式发送
- * @version 1.0
- * @date    2026-07-07
+ * @brief   UART0 asynchronous DMA transmit support
+ * @version 2.0
+ * @date    2026-07-31
  *
- * @依赖层:   HAL (DL_UART)
- * @被依赖层: System (sys_debug)
- * @硬件资源: UART0 (PA0=TX, PA1=RX), 115200 8N1, BUSCLK 40MHz
+ * @dependency HAL (DL_UART, DL_DMA)
+ * @used_by System (sys_debug)
+ * @hardware UART0 (PA10=TX, PA11=RX), 115200 8N1, BUSCLK 40MHz
  *
- * @note     仅实现 TX (发送)，调试串口无需接收
- * @note     阻塞式发送 — 波特率 115200 下每字节约 86us
- * @warning  禁止在 ISR 中调用 — 阻塞等待 TX FIFO 会破坏中断延迟
+ * @note    TX only. Calls enqueue a complete frame and return immediately.
+ * @note    Queue exhaustion returns ERR_BUSY; no partial frame is enqueued.
+ * @warning Do not call BSP_UART_Send* from an ISR.
  */
 
 #ifndef BSP_UART_H
@@ -22,41 +22,38 @@
 extern "C" {
 #endif
 
-/* ================================================================
- *  生命周期
- * ================================================================ */
-
 int BSP_UART_Init(void);
 int BSP_UART_DeInit(void);
 int BSP_UART_SelfTest(void);
 
-/* ================================================================
- *  数据发送
- * ================================================================ */
-
 /**
- * @brief   阻塞式发送单字节
- * @param   byte: 待发送字节
- * @retval  ERR_OK: 发送成功
+ * @brief   Enqueue one byte for DMA transmission.
+ * @retval  ERR_OK: accepted
+ * @retval  ERR_BUSY: TX queue has insufficient space
+ * @retval  ERR_NOT_INIT: module is not initialized
  */
 int BSP_UART_SendByte(uint8_t byte);
 
 /**
- * @brief   阻塞式发送缓冲区
- * @param   buf: 数据缓冲区
- * @param   len: 发送字节数
- * @retval  ERR_OK:     成功
- * @retval  ERR_PARAM:  buf 为 NULL
+ * @brief   Atomically enqueue a complete buffer for DMA transmission.
+ * @param   buf: data buffer
+ * @param   len: byte count
+ * @retval  ERR_OK: complete buffer accepted
+ * @retval  ERR_BUSY: TX queue has insufficient space
+ * @retval  ERR_PARAM: buf is NULL
+ * @retval  ERR_RANGE: len exceeds queue capacity
+ * @retval  ERR_NOT_INIT: module is not initialized
  */
 int BSP_UART_SendBuffer(const uint8_t *buf, uint16_t len);
 
 /**
- * @brief   阻塞式发送字符串 (以 '\0' 结尾)
- * @param   str: 字符串指针
- * @retval  ERR_OK:     成功
- * @retval  ERR_PARAM:  str 为 NULL
+ * @brief   Enqueue a null-terminated string for DMA transmission.
+ * @param   str: null-terminated string
  */
 int BSP_UART_SendString(const char *str);
+
+/** @brief Handle the UART DMA-done interrupt. */
+void BSP_UART_IRQHandler(void);
 
 #ifdef __cplusplus
 }

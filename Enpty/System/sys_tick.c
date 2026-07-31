@@ -16,6 +16,14 @@
 #include "sys_tick.h"
 #include "ti_msp_dl_config.h"
 
+#if ((SYS1MS_INST_LOAD_VALUE + 1U) < 1000U)
+#error "SYS1MS timer must provide at least one count per microsecond"
+#endif
+
+#if (((SYS1MS_INST_LOAD_VALUE + 1U) % 1000U) != 0U)
+#error "SYS1MS timer period must be an integer number of counts per microsecond"
+#endif
+
 /* ================================================================
  *  全局变量
  * ================================================================ */
@@ -78,6 +86,25 @@ int AppTick_Init(void)
 uint32_t AppTick_Get(void)
 {
     return G_app_tick_ms;
+}
+
+uint32_t AppTick_GetMicroseconds(void)
+{
+    uint32_t tick_before;
+    uint32_t tick_after;
+    uint32_t timer_count;
+    const uint32_t counts_per_us =
+        (SYS1MS_INST_LOAD_VALUE + 1U) / 1000U;
+
+    /* Read the millisecond tick around the free-running counter so a timer
+     * rollover cannot produce a mixed timestamp. The timer counts upward. */
+    do {
+        tick_before = G_app_tick_ms;
+        timer_count = DL_TimerG_getTimerCount(SYS1MS_INST);
+        tick_after = G_app_tick_ms;
+    } while (tick_before != tick_after);
+
+    return (tick_before * 1000U) + (timer_count / counts_per_us);
 }
 
 /**

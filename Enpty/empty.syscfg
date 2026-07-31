@@ -20,10 +20,21 @@ const GPIO1  = GPIO.addInstance();
 const GPIO2  = GPIO.addInstance();
 const GPIO3  = GPIO.addInstance();
 const GPIO4  = GPIO.addInstance();
+const GPIO5  = GPIO.addInstance();
+const GPIO6  = GPIO.addInstance();
+const GPIO7  = GPIO.addInstance();
+const GPIO8  = GPIO.addInstance();
+const GPIO9  = GPIO.addInstance();
+const GPIO10 = GPIO.addInstance();
+const GPIO11 = GPIO.addInstance();
+const GPIO12 = GPIO.addInstance();
+const GPIO13 = GPIO.addInstance();
 const I2C    = scripting.addModule("/ti/driverlib/I2C", {}, false);
 const I2C1   = I2C.addInstance();
 const MCAN   = scripting.addModule("/ti/driverlib/MCAN", {}, false);
 const MCAN1  = MCAN.addInstance();
+const PWM    = scripting.addModule("/ti/driverlib/PWM", {}, false);
+const PWM1   = PWM.addInstance();
 const SPI    = scripting.addModule("/ti/driverlib/SPI", {}, false);
 const SPI1   = SPI.addInstance();
 const SYSCTL = scripting.addModule("/ti/driverlib/SYSCTL");
@@ -96,6 +107,52 @@ GPIO4.port                          = "PORTB";
 GPIO4.associatedPins[0].$name       = "AD2";
 GPIO4.associatedPins[0].pin.$assign = "PB1";
 
+GPIO5.$name                         = "MOTOR_AIN1";
+GPIO5.associatedPins[0].$name       = "AIN1";
+GPIO5.associatedPins[0].pin.$assign = "PB17";
+
+GPIO6.$name                         = "MOTOR_AIN2";
+GPIO6.associatedPins[0].$name       = "AIN2";
+GPIO6.associatedPins[0].pin.$assign = "PB18";
+
+GPIO7.$name                         = "MOTOR_BIN1";
+GPIO7.associatedPins[0].$name       = "BIN1";
+GPIO7.associatedPins[0].pin.$assign = "PB19";
+
+GPIO8.$name                         = "MOTOR_BIN2";
+GPIO8.associatedPins[0].$name       = "BIN2";
+GPIO8.associatedPins[0].pin.$assign = "PB20";
+
+GPIO9.$name                              = "BUTTON_UP";
+GPIO9.associatedPins[0].$name            = "UP";
+GPIO9.associatedPins[0].direction        = "INPUT";
+GPIO9.associatedPins[0].internalResistor = "PULL_UP";
+GPIO9.associatedPins[0].pin.$assign      = "PB5";
+
+GPIO10.$name                              = "BUTTON_DOWN";
+GPIO10.associatedPins[0].$name            = "DOWN";
+GPIO10.associatedPins[0].direction        = "INPUT";
+GPIO10.associatedPins[0].internalResistor = "PULL_UP";
+GPIO10.associatedPins[0].pin.$assign      = "PB10";
+
+GPIO11.$name                              = "BUTTON_ENTER";
+GPIO11.associatedPins[0].$name            = "ENTER";
+GPIO11.associatedPins[0].direction        = "INPUT";
+GPIO11.associatedPins[0].internalResistor = "PULL_UP";
+GPIO11.associatedPins[0].pin.$assign      = "PB23";
+
+GPIO12.$name                              = "BUTTON_EXIT";
+GPIO12.associatedPins[0].$name            = "EXIT";
+GPIO12.associatedPins[0].direction        = "INPUT";
+GPIO12.associatedPins[0].internalResistor = "PULL_UP";
+GPIO12.associatedPins[0].pin.$assign      = "PB11";
+
+GPIO13.$name                          = "MOTOR_STBY";
+GPIO13.port                           = "PORTB";
+GPIO13.associatedPins[0].$name        = "STBY";
+GPIO13.associatedPins[0].initialValue = "SET";
+GPIO13.associatedPins[0].pin.$assign  = "PB4";
+
 I2C1.$name                             = "OLEDI2C";
 I2C1.basicEnableController             = true;
 I2C1.basicControllerStandardBusSpeed   = "Fast";
@@ -159,6 +216,17 @@ MCAN1.rxPinConfig.onlyInternalResistor = scripting.forceWrite(false);
 MCAN1.rxPinConfig.passedPeripheralType = scripting.forceWrite("Digital");
 MCAN1.rxPinConfig.$name                = "ti_driverlib_gpio_GPIOPinGeneric8";
 
+PWM1.$name                      = "MOTOR_PWM";
+PWM1.timerCount                 = 4000;
+PWM1.timerStartTimer            = true;
+PWM1.ccIndex                    = [2,3];
+PWM1.peripheral.ccp2Pin.$assign = "PB12";
+PWM1.peripheral.ccp3Pin.$assign = "PB13";
+PWM1.PWM_CHANNEL_2.$name        = "ti_driverlib_pwm_PWMTimerCC0";
+PWM1.PWM_CHANNEL_3.$name        = "ti_driverlib_pwm_PWMTimerCC1";
+PWM1.ccp2PinConfig.$name        = "ti_driverlib_gpio_GPIOPinGeneric10";
+PWM1.ccp3PinConfig.$name        = "ti_driverlib_gpio_GPIOPinGeneric11";
+
 SPI1.$name                              = "BMI088SPI";
 SPI1.chipSelect                         = ["0","1"];
 SPI1.frameFormat                        = "MOTO3";
@@ -199,6 +267,8 @@ TIMER2.peripheral.$assign          = "TIMG0";
 UART1.targetBaudRate                   = 115200;
 UART1.$name                            = "VOFA";
 UART1.peripheral.$assign               = "UART0";
+UART1.peripheral.rxPin.$assign         = "PA11";
+UART1.peripheral.txPin.$assign         = "PA10";
 UART1.txPinConfig.direction            = scripting.forceWrite("OUTPUT");
 UART1.txPinConfig.hideOutputInversion  = scripting.forceWrite(false);
 UART1.txPinConfig.onlyInternalResistor = scripting.forceWrite(false);
@@ -224,6 +294,5 @@ GPIO2.associatedPins[1].pin.$suggestSolution = "PB27";
 MCAN1.peripheral.$suggestSolution            = "CANFD0";
 MCAN1.peripheral.rxPin.$suggestSolution      = "PA13";
 MCAN1.peripheral.txPin.$suggestSolution      = "PA12";
+PWM1.peripheral.$suggestSolution             = "TIMA0";
 SPI1.peripheral.$suggestSolution             = "SPI1";
-UART1.peripheral.rxPin.$suggestSolution      = "PA1";
-UART1.peripheral.txPin.$suggestSolution      = "PA0";

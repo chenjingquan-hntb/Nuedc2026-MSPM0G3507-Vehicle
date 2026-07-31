@@ -1,7 +1,7 @@
 /**
  * @file    line_sensor.c
  * @brief   八路灰度标定、判线与位置解算模块实现
- * @version 1.0
+ * @version 1.1
  * @date    2026-07-14
  */
 
@@ -9,10 +9,12 @@
 
 #include <stdbool.h>
 #include <stddef.h>
+#include <string.h>
 
 #include "BSP/bsp_line_sensor.h"
 #include "Config/config_errors.h"
 #include "Config/config_params.h"
+#include "Module/nv_storage.h"
 
 static const int16_t G_line_sensor_positions_0p1_mm[LINE_SENSOR_CHANNEL_COUNT] = {
     -420, -300, -180, -60, 60, 180, 300, 420,
@@ -31,12 +33,50 @@ static bool G_line_sensor_calibration_valid;
 static bool G_line_sensor_frame_received;
 static bool G_line_sensor_initialized;
 
+/* ---- 交互式标定状态 ---- */
+static LineSensor_InteractiveCalibState_t G_ical_state;
+static LineSensor_InteractiveCalibResult_t G_ical_result;
+static uint32_t G_ical_sum[LINE_SENSOR_CHANNEL_COUNT];
+static uint8_t G_ical_sample_count;
+static bool G_interactive_calib_valid;
+
+/**
+ * @brief   Collect N raw ADC samples per channel from the BSP in a blocking loop.
+ * @param   sums: [in/out] Accumulated sums across 8 channels, not cleared.
+ * @param   count: Number of unique frames to collect.
+ * @retval  ERR_OK: Samples collected.
+ * @retval  ERR_NOT_INIT: BSP sensor is not initialized.
+ */
+static int collect_raw_samples(uint32_t sums[LINE_SENSOR_CHANNEL_COUNT],
+                               uint8_t count)
+{
+    BSP_LineSensor_Frame_t frame;
+    uint32_t last_seq;
+    uint8_t collected;
+    uint8_t channel;
+    int ret;
+
+    /* Seed with the latest frame to get current sequence. */
+    ret = BSP_LineSensor_GetFrame(&frame);
+    if (ret != ERR_OK) return ret;
+    last_seq = frame.sequence;
+
+    collected = 0U;
+    while (collected < count) {
+        ret = BSP_LineSensor_GetFrame(&frame);
+        if (ret != ERR_OK) continue;
+        if (frame.sequence == last_seq) continue;
+        last_seq = frame.sequence;
+        for (channel = 0U; channel < LINE_SENSOR_CHANNEL_COUNT; channel++) {
+            sums[channel] += frame.raw[channel];
+        }
+        collected++;
+    }
+    return ERR_OK;
+}
+
 /**
  * @brief   Validate ADC range and contrast for every channel.
- * @param   calibration: Candidate two-surface calibration.
- * @retval  ERR_OK: Calibration is usable.
- * @retval  ERR_PARAM: calibration is NULL.
- * @retval  ERR_RANGE: A value or contrast span is invalid.
  */
 static int validate_calibration(const LineSensor_Calibration_t *calibration)
 {
@@ -56,41 +96,107 @@ static int validate_calibration(const LineSensor_Calibration_t *calibration)
 }
 
 /**
- * @brief   Map one ADC sample to background=0 and line=1000.
- * @param   raw: ADC sample.
- * @param   background: Calibrated background sample.
- * @param   line: Calibrated line sample.
- * @param   normalized_out: [out] Clamped normalized value.
- * @retval  ERR_OK: Value normalized.
- * @retval  ERR_PARAM: normalized_out is NULL.
- * @retval  ERR_RANGE: Calibration denominator is zero.
+ * @brief   Map one ADC sample to 0 (white) – 255 (black) using per-channel calibration.
  */
-static int normalize_channel(uint16_t raw, uint16_t background,
-                             uint16_t line, uint16_t *normalized_out)
+static int normalize_channel_255(uint16_t raw, uint16_t white_avg,
+                                 uint16_t black_avg, uint16_t *normalized_out)
 {
-    int32_t numerator;
-    int32_t denominator;
+    int32_t span;
     int32_t normalized;
 
     if (normalized_out == NULL) return ERR_PARAM;
-    denominator = (int32_t)line - (int32_t)background;
-    if (denominator == 0) return ERR_RANGE;
-    numerator = ((int32_t)raw - (int32_t)background) *
-                (int32_t)LINE_SENSOR_NORMALIZED_MAX;
-    normalized = numerator / denominator;
-    if (normalized < 0) normalized = 0;
-    if (normalized > (int32_t)LINE_SENSOR_NORMALIZED_MAX) {
-        normalized = (int32_t)LINE_SENSOR_NORMALIZED_MAX;
+    span = (int32_t)white_avg - (int32_t)black_avg;
+    if (span <= 0) {
+        *normalized_out = 0U;
+        return ERR_OK;
     }
+    normalized = ((int32_t)white_avg - (int32_t)raw) * 255 / span;
+    if (normalized < 0) normalized = 0;
+    if (normalized > 255) normalized = 255;
     *normalized_out = (uint16_t)normalized;
     return ERR_OK;
 }
 
 /**
+ * @brief   Normalize one frame and update mask, position, and status.
+ *
+ * When interactive calibration is valid, uses per-channel white/black averages
+ * with 0-255 output and per-channel (white+black)/2 thresholds.
+ * Otherwise falls back to the compiled/boot calibration with 0-1000 output.
+ */
+static int calculate_line_data(const uint16_t raw[LINE_SENSOR_CHANNEL_COUNT])
+{
+    int32_t weighted_sum = 0;
+    uint32_t intensity_sum = 0U;
+    uint8_t digital_mask = 0U;
+    uint8_t active_count = 0U;
+    uint8_t channel;
+
+    if (G_interactive_calib_valid) {
+        /* Interactive calibration: 0-255 normalization, per-channel threshold */
+        for (channel = 0U; channel < LINE_SENSOR_CHANNEL_COUNT; channel++) {
+            uint16_t normalized;
+            uint16_t threshold = G_ical_result.threshold[channel];
+
+            (void)normalize_channel_255(raw[channel],
+                G_ical_result.white_avg[channel],
+                G_ical_result.black_avg[channel], &normalized);
+            G_line_sensor_data.normalized[channel] = normalized;
+
+            if (raw[channel] < threshold) {
+                digital_mask |= (uint8_t)(1U << channel);
+                active_count++;
+            }
+            intensity_sum += normalized;
+            weighted_sum += (int32_t)normalized *
+                            G_line_sensor_positions_0p1_mm[channel];
+        }
+    } else {
+        /* Legacy calibration: 0-255 normalization with hysteresis */
+        for (channel = 0U; channel < LINE_SENSOR_CHANNEL_COUNT; channel++) {
+            uint16_t normalized;
+            uint8_t mask = (uint8_t)(1U << channel);
+            uint8_t prev_bit = G_line_sensor_data.digital_mask & mask;
+            int ret;
+
+            ret = normalize_channel_255(raw[channel],
+                G_line_sensor_calibration.background[channel],
+                G_line_sensor_calibration.line[channel], &normalized);
+            if (ret != ERR_OK) return ret;
+            G_line_sensor_data.normalized[channel] = normalized;
+
+            if (prev_bit == 0U) {
+                if (normalized >= LINE_SENSOR_LINE_ON_THRESHOLD) {
+                    digital_mask |= mask;
+                }
+            } else {
+                if (normalized <= LINE_SENSOR_LINE_OFF_THRESHOLD) {
+                    digital_mask &= (uint8_t)~mask;
+                }
+            }
+            if ((digital_mask & mask) != 0U) active_count++;
+            intensity_sum += normalized;
+            weighted_sum += (int32_t)normalized *
+                            G_line_sensor_positions_0p1_mm[channel];
+        }
+    }
+
+    G_line_sensor_data.digital_mask = digital_mask;
+    G_line_sensor_data.active_count = active_count;
+    if (intensity_sum < LINE_SENSOR_MIN_TOTAL_NORMALIZED) {
+        G_line_sensor_data.status = LINE_SENSOR_STATUS_LOST;
+    } else {
+        G_line_sensor_data.position_0p1_mm =
+            (int16_t)(weighted_sum / (int32_t)intensity_sum);
+        G_line_sensor_data.status =
+            (active_count >= LINE_SENSOR_WIDE_ACTIVE_COUNT) ?
+            LINE_SENSOR_STATUS_WIDE_LINE : LINE_SENSOR_STATUS_VALID;
+    }
+    return ERR_OK;
+}
+
+/**
  * @brief   Accumulate one valid frame for the active calibration surface.
- * @param   raw: Fault-free CH1 through CH8 samples.
- * @retval  ERR_OK: Sample accepted or no calibration is active.
- * @retval  ERR_RANGE: Completed two-surface calibration is invalid.
  */
 static int update_calibration(const uint16_t raw[LINE_SENSOR_CHANNEL_COUNT])
 {
@@ -138,67 +244,12 @@ static int update_calibration(const uint16_t raw[LINE_SENSOR_CHANNEL_COUNT])
 }
 
 /**
- * @brief   Normalize one frame and update mask, position, and status.
- * @param   raw: Fault-free CH1 through CH8 samples.
- * @retval  ERR_OK: Public data updated.
- * @retval  ERR_RANGE: A calibration denominator is invalid.
- */
-static int calculate_line_data(const uint16_t raw[LINE_SENSOR_CHANNEL_COUNT])
-{
-    int32_t weighted_sum = 0;
-    uint32_t intensity_sum = 0U;
-    uint8_t digital_mask = G_line_sensor_data.digital_mask;
-    uint8_t active_count = 0U;
-    uint8_t channel;
-    int ret;
-
-    for (channel = 0U; channel < LINE_SENSOR_CHANNEL_COUNT; channel++) {
-        uint16_t normalized;
-        uint8_t mask = (uint8_t)(1U << channel);
-
-        ret = normalize_channel(raw[channel],
-            G_line_sensor_calibration.background[channel],
-            G_line_sensor_calibration.line[channel], &normalized);
-        if (ret != ERR_OK) return ret;
-        G_line_sensor_data.normalized[channel] = normalized;
-        if ((digital_mask & mask) == 0U) {
-            if (normalized >= LINE_SENSOR_LINE_ON_THRESHOLD) digital_mask |= mask;
-        } else if (normalized <= LINE_SENSOR_LINE_OFF_THRESHOLD) {
-            digital_mask &= (uint8_t)~mask;
-        }
-        if ((digital_mask & mask) != 0U) active_count++;
-        intensity_sum += normalized;
-        weighted_sum += (int32_t)normalized *
-                        G_line_sensor_positions_0p1_mm[channel];
-    }
-    G_line_sensor_data.digital_mask = digital_mask;
-    G_line_sensor_data.active_count = active_count;
-    if (intensity_sum < LINE_SENSOR_MIN_TOTAL_NORMALIZED) {
-        G_line_sensor_data.status = LINE_SENSOR_STATUS_LOST;
-    } else {
-        G_line_sensor_data.position_0p1_mm =
-            (int16_t)(weighted_sum / (int32_t)intensity_sum);
-        G_line_sensor_data.status =
-            (active_count >= LINE_SENSOR_WIDE_ACTIVE_COUNT) ?
-            LINE_SENSOR_STATUS_WIDE_LINE : LINE_SENSOR_STATUS_VALID;
-    }
-    return ERR_OK;
-}
-
-/**
  * @brief   Commit raw metadata, handle faults/calibration, and calculate data.
- * @param   raw: CH1 through CH8 samples.
- * @param   sequence: Frame sequence including valid wrap to zero.
- * @param   fault_flags: BSP fault bitmap.
- * @retval  ERR_OK: Frame handled.
- * @retval  ERR_BUSY: Calibration collection remains active.
- * @retval  ERR_FAULT: Hardware fault present.
  */
 static int process_frame(const uint16_t raw[LINE_SENSOR_CHANNEL_COUNT],
                          uint32_t sequence, uint32_t fault_flags)
 {
     uint8_t channel;
-    int ret;
 
     for (channel = 0U; channel < LINE_SENSOR_CHANNEL_COUNT; channel++) {
         G_line_sensor_data.raw[channel] = raw[channel];
@@ -215,7 +266,7 @@ static int process_frame(const uint16_t raw[LINE_SENSOR_CHANNEL_COUNT],
         G_line_sensor_data.status = LINE_SENSOR_STATUS_HARDWARE_FAULT;
         return ERR_FAULT;
     }
-    ret = update_calibration(raw);
+    (void)update_calibration(raw);
     if ((G_line_sensor_calibration_state ==
          LINE_SENSOR_CAL_STATE_COLLECTING_BACKGROUND) ||
         (G_line_sensor_calibration_state ==
@@ -223,18 +274,16 @@ static int process_frame(const uint16_t raw[LINE_SENSOR_CHANNEL_COUNT],
         G_line_sensor_data.status = LINE_SENSOR_STATUS_CALIBRATION_INVALID;
         return ERR_BUSY;
     }
-    if (!G_line_sensor_calibration_valid) {
+    /* Require either interactive or legacy calibration. */
+    if (!G_interactive_calib_valid && !G_line_sensor_calibration_valid) {
         G_line_sensor_data.status = LINE_SENSOR_STATUS_CALIBRATION_INVALID;
-        return ret;
+        return ERR_OK;
     }
     return calculate_line_data(raw);
 }
 
 /**
  * @brief   Load the reviewed calibration compiled into the firmware.
- * @retval  ERR_OK: Calibration loaded.
- * @retval  ERR_BUSY: Compile-time calibration is intentionally disabled.
- * @retval  ERR_RANGE: Compiled values fail validation.
  */
 static int load_compiled_calibration(void)
 {
@@ -245,17 +294,13 @@ static int load_compiled_calibration(void)
     };
     return LineSensor_SetCalibration(&k_calibration);
 #else
+    (void)validate_calibration;
     return ERR_BUSY;
 #endif
 }
 
 /**
  * @brief   Validate sequence progression and accumulate skipped frames.
- * @param   sequence: Incoming frame sequence.
- * @param   validate_order: Reject backward jumps in offline replay when true.
- * @retval  ERR_OK: Sequence is usable and diagnostics were updated.
- * @retval  ERR_RANGE: Duplicate or backward offline sequence.
- * @note    dropped_frames saturates instead of wrapping diagnostics to zero.
  */
 static int update_sequence_diagnostics(uint32_t sequence, bool validate_order)
 {
@@ -275,6 +320,8 @@ static int update_sequence_diagnostics(uint32_t sequence, bool validate_order)
     }
     return ERR_OK;
 }
+
+/* ---- Public API (unchanged signatures) ---- */
 
 int LineSensor_Init(void)
 {
@@ -305,6 +352,15 @@ int LineSensor_Init(void)
     G_line_sensor_calibration_valid = false;
     G_line_sensor_frame_received = false;
     G_line_sensor_initialized = true;
+    G_ical_state = LINE_SENSOR_ICAL_STATE_IDLE;
+    G_interactive_calib_valid = false;
+
+    (void)NvStorage_Init();
+    if (NvStorage_IsValid()) {
+        (void)NvStorage_LoadCalibration(&G_ical_result);
+        G_interactive_calib_valid = true;
+    }
+
     ret = load_compiled_calibration();
     if ((ret != ERR_OK) && (ret != ERR_BUSY)) {
         G_line_sensor_initialized = false;
@@ -320,6 +376,7 @@ int LineSensor_DeInit(void)
     if (!G_line_sensor_initialized) return ERR_NOT_INIT;
     G_line_sensor_initialized = false;
     G_line_sensor_calibration_valid = false;
+    G_interactive_calib_valid = false;
     G_line_sensor_data.status = LINE_SENSOR_STATUS_CALIBRATION_INVALID;
     return ERR_OK;
 }
@@ -455,4 +512,106 @@ int LineSensor_ProcessRaw(const uint16_t raw[LINE_SENSOR_CHANNEL_COUNT],
     if (ret != ERR_OK) return ret;
     G_line_sensor_stale_count = 0U;
     return process_frame(raw, sequence, 0U);
+}
+
+/* ---- Interactive calibration API ---- */
+
+int LineSensor_StartInteractiveCalib(void)
+{
+    uint8_t channel;
+
+    if (!G_line_sensor_initialized) return ERR_NOT_INIT;
+    if (G_ical_state != LINE_SENSOR_ICAL_STATE_IDLE) return ERR_BUSY;
+
+    for (channel = 0U; channel < LINE_SENSOR_CHANNEL_COUNT; channel++) {
+        G_ical_result.white_avg[channel] = 0U;
+        G_ical_result.black_avg[channel] = 0U;
+        G_ical_result.threshold[channel] = 0U;
+    }
+    G_ical_state = LINE_SENSOR_ICAL_STATE_AWAIT_WHITE;
+    return ERR_OK;
+}
+
+LineSensor_InteractiveCalibState_t LineSensor_GetInteractiveCalibState(void)
+{
+    return G_ical_state;
+}
+
+int LineSensor_InteractiveCalibConfirm(void)
+{
+    uint8_t channel;
+    int ret;
+
+    if (!G_line_sensor_initialized) return ERR_NOT_INIT;
+
+    if (G_ical_state == LINE_SENSOR_ICAL_STATE_AWAIT_WHITE) {
+        memset(G_ical_sum, 0, sizeof(G_ical_sum));
+        G_ical_sample_count = 0U;
+        G_ical_state = LINE_SENSOR_ICAL_STATE_SAMPLING_WHITE;
+
+        ret = collect_raw_samples(G_ical_sum, LINE_SENSOR_CALIB_SAMPLE_COUNT);
+        if (ret != ERR_OK) {
+            G_ical_state = LINE_SENSOR_ICAL_STATE_FAULT;
+            return ret;
+        }
+        for (channel = 0U; channel < LINE_SENSOR_CHANNEL_COUNT; channel++) {
+            G_ical_result.white_avg[channel] =
+                (uint16_t)(G_ical_sum[channel] / LINE_SENSOR_CALIB_SAMPLE_COUNT);
+        }
+        G_ical_state = LINE_SENSOR_ICAL_STATE_AWAIT_BLACK;
+        return ERR_OK;
+    }
+
+    if (G_ical_state == LINE_SENSOR_ICAL_STATE_AWAIT_BLACK) {
+        memset(G_ical_sum, 0, sizeof(G_ical_sum));
+        G_ical_sample_count = 0U;
+        G_ical_state = LINE_SENSOR_ICAL_STATE_SAMPLING_BLACK;
+
+        ret = collect_raw_samples(G_ical_sum, LINE_SENSOR_CALIB_SAMPLE_COUNT);
+        if (ret != ERR_OK) {
+            G_ical_state = LINE_SENSOR_ICAL_STATE_FAULT;
+            return ret;
+        }
+        for (channel = 0U; channel < LINE_SENSOR_CHANNEL_COUNT; channel++) {
+            G_ical_result.black_avg[channel] =
+                (uint16_t)(G_ical_sum[channel] / LINE_SENSOR_CALIB_SAMPLE_COUNT);
+            G_ical_result.threshold[channel] =
+                (uint16_t)(((uint32_t)G_ical_result.white_avg[channel] +
+                            (uint32_t)G_ical_result.black_avg[channel]) / 2U);
+        }
+        G_interactive_calib_valid = true;
+        G_ical_state = LINE_SENSOR_ICAL_STATE_DONE;
+        return ERR_OK;
+    }
+
+    return ERR_BUSY;
+}
+
+int LineSensor_InteractiveCalibCancel(void)
+{
+    G_ical_state = LINE_SENSOR_ICAL_STATE_IDLE;
+    return ERR_OK;
+}
+
+uint8_t LineSensor_GetInteractiveCalibProgress(void)
+{
+    if ((G_ical_state != LINE_SENSOR_ICAL_STATE_SAMPLING_WHITE) &&
+        (G_ical_state != LINE_SENSOR_ICAL_STATE_SAMPLING_BLACK)) {
+        return 0U;
+    }
+    return G_ical_sample_count;
+}
+
+int LineSensor_GetInteractiveCalibResult(
+    LineSensor_InteractiveCalibResult_t *result)
+{
+    if (result == NULL) return ERR_PARAM;
+    if (G_ical_state != LINE_SENSOR_ICAL_STATE_DONE) return ERR_BUSY;
+    *result = G_ical_result;
+    return ERR_OK;
+}
+
+bool LineSensor_IsInteractiveCalibValid(void)
+{
+    return G_interactive_calib_valid;
 }

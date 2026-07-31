@@ -56,11 +56,30 @@ static int reset_context(void)
 static int update_protocol_status(void)
 {
     DL_MCAN_ProtocolStatus protocol_status;
+    DL_MCAN_ErrCntStatus error_counters;
 
+    /* Reading Protocol Status resets LEC to NO_CHANGE. Persist the most recent
+     * real error so the menu can still diagnose an intermittent bus fault. */
     DL_MCAN_getProtocolStatus(CAN0_INST, &protocol_status);
+    DL_MCAN_getErrCounters(CAN0_INST, &error_counters);
+
     G_can_status.bus_off = (protocol_status.busOffStatus != 0U);
     G_can_status.error_passive = (protocol_status.errPassive != 0U);
     G_can_status.warning = (protocol_status.warningStatus != 0U);
+    G_can_status.activity = (uint8_t)protocol_status.act;
+    G_can_status.tx_error_count =
+        (uint8_t)error_counters.transErrLogCnt;
+    G_can_status.rx_error_count = (uint8_t)error_counters.recErrCnt;
+    G_can_status.error_log_count =
+        (uint8_t)error_counters.canErrLogCnt;
+
+    if ((protocol_status.lastErrCode != DL_MCAN_ERR_CODE_NO_ERROR) &&
+        (protocol_status.lastErrCode != DL_MCAN_ERR_CODE_NO_CHANGE)) {
+        G_can_status.last_error_code =
+            (uint8_t)protocol_status.lastErrCode;
+        G_can_status.protocol_error_count++;
+    }
+
     if (G_can_status.bus_off) return ERR_COMM_LOST;
     return ERR_OK;
 }

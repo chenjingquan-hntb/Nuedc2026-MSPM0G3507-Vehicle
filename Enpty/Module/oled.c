@@ -12,6 +12,7 @@
 #include <stdint.h>
 
 #include "BSP/bsp_i2c.h"
+#include "BSP/bsp_spi.h"
 #include "Config/config_board.h"
 #include "Config/config_errors.h"
 #include "Config/config_params.h"
@@ -26,6 +27,7 @@
 #define OLED_COMMAND_PACKET_LEN 4U
 #define OLED_DATA_PACKET_LEN    (OLED_WIDTH_PIXELS + 1U)
 #define OLED_LINE_RAW_MAX       4095U
+#define OLED_INIT_MAX_RETRIES   3U
 
 typedef enum {
     OLED_STATE_OFF = 0,
@@ -56,6 +58,7 @@ static Oled_State_t G_oled_state = OLED_STATE_OFF;
 static int G_oled_last_error = ERR_OK;
 static uint16_t G_oled_wait_ticks = 0U;
 static uint8_t G_oled_page = 0U;
+static uint8_t G_oled_init_retries = 0U;
 static uint8_t G_oled_frame_buffer[OLED_FRAME_BUFFER_SIZE];
 static uint8_t G_oled_command_packet[OLED_COMMAND_PACKET_LEN];
 static uint8_t G_oled_data_packet[OLED_DATA_PACKET_LEN];
@@ -141,6 +144,8 @@ static int validate_sensor_data(const Oled_SensorData_t *data)
     uint32_t status_value;
     uint8_t channel;
     if (data == NULL) return ERR_PARAM;
+    if ((uint32_t)data->accel_state > (uint32_t)OLED_ACCEL_FAULT) return ERR_RANGE;
+    if (data->accel_calibration_permille > 1000U) return ERR_RANGE;
     status_value = (uint32_t)data->line_status;
     if (status_value > (uint32_t)OLED_LINE_STATUS_HARDWARE_FAULT) return ERR_RANGE;
     for (channel = 0U; channel < OLED_LINE_CHANNEL_COUNT; channel++) {
@@ -273,18 +278,48 @@ static int render_line_status(const Oled_SensorData_t *data)
     return draw_text(7U, line);
 }
 
+static int render_accel_state(uint8_t page, const Oled_SensorData_t *data)
+{
+    char line[OLED_LINE_CHARACTERS + 1U];
+    uint16_t percent;
+    uint8_t index;
+    const char *label;
+
+    if (data == NULL) return ERR_PARAM;
+    for (index = 0U; index < OLED_LINE_CHARACTERS; index++) line[index] = ' ';
+    line[OLED_LINE_CHARACTERS] = '\0';
+    percent = (uint16_t)((data->accel_calibration_permille + 5U) / 10U);
+    switch (data->accel_state) {
+        case OLED_ACCEL_OFF:          label = "AC OFF"; break;
+        case OLED_ACCEL_SETTLING:     label = "AC WAIT"; break;
+        case OLED_ACCEL_CALIBRATING:  label = "AC CAL"; break;
+        case OLED_ACCEL_READY:        label = "AC READY"; break;
+        case OLED_ACCEL_FAULT:        label = "AC FAULT"; break;
+        default: return ERR_RANGE;
+    }
+    for (index = 0U; (index < OLED_LINE_CHARACTERS) && (label[index] != '\0'); index++) {
+        line[index] = label[index];
+    }
+    if (data->accel_state == OLED_ACCEL_CALIBRATING) {
+        line[7U] = (char)('0' + (percent / 100U));
+        line[8U] = (char)('0' + ((percent / 10U) % 10U));
+        line[9U] = (char)('0' + (percent % 10U));
+        line[10U] = '%';
+    }
+    return draw_text(page, line);
+}
+
 static int render_sensor_data(const Oled_SensorData_t *data)
 {
     uint8_t page;
     int ret = validate_sensor_data(data);
     if (ret != ERR_OK) return ret;
     ret = clear_frame_buffer();
-    if (ret == ERR_OK) ret = render_value_line(0U, 'G', 'X',
-                                               data->gyro_x_dps, 4U);
-    if (ret == ERR_OK) ret = render_value_line(1U, 'G', 'Y',
-                                               data->gyro_y_dps, 4U);
-    if (ret == ERR_OK) ret = render_value_line(2U, 'G', 'Z',
-                                               data->gyro_z_dps, 4U);
+    if (ret == ERR_OK) ret = render_value_line(0U, 'A', 'X',
+                                               data->accel_x_mps2, 4U);
+    if (ret == ERR_OK) ret = render_value_line(1U, 'A', 'Y',
+                                               data->accel_y_mps2, 4U);
+    if (ret == ERR_OK) ret = render_accel_state(2U, data);
     for (page = 3U; (page < 7U) && (ret == ERR_OK); page++) {
         ret = render_raw_pair(page, (uint8_t)((page - 3U) * 2U), data);
     }
@@ -363,6 +398,7 @@ static int advance_page(void)
 
 int Oled_Init(void)
 {
+    uint32_t blocking_cycles;
     int ret;
 
     if (G_oled_initialized) return ERR_BUSY;
@@ -376,7 +412,26 @@ int Oled_Init(void)
     G_oled_last_error = ERR_OK;
     G_oled_wait_ticks = 0U;
     G_oled_page = 0U;
+    G_oled_init_retries = OLED_INIT_MAX_RETRIES;
     G_oled_state = OLED_STATE_POWERUP_WAIT;
+
+    blocking_cycles = 0U;
+    while ((G_oled_state != OLED_STATE_READY) &&
+           (G_oled_state != OLED_STATE_FAULT)) {
+        (void)Oled_Service();
+        BSP_Delay_cycles(80000);  /* ~1ms @ 80MHz, 让出时间给 I2C ISR */
+        blocking_cycles++;
+        if (blocking_cycles >= OLED_INIT_BLOCKING_CYCLES) {
+            G_oled_last_error = ERR_TIMEOUT;
+            G_oled_state = OLED_STATE_FAULT;
+            break;
+        }
+    }
+
+    if (G_oled_state == OLED_STATE_FAULT) {
+        G_oled_initialized = false;
+        return G_oled_last_error;
+    }
     return ERR_OK;
 }
 
@@ -450,6 +505,29 @@ int Oled_ShowSensorData(const Oled_SensorData_t *data)
     return ERR_OK;
 }
 
+int Oled_ShowMenu(const char *lines[8])
+{
+    uint8_t page;
+    int ret;
+
+    if (lines == NULL) return ERR_PARAM;
+    if (!G_oled_initialized) return ERR_NOT_INIT;
+    if (G_oled_state == OLED_STATE_FAULT) return G_oled_last_error;
+    if ((G_oled_state != OLED_STATE_READY) || G_oled_refresh_requested) {
+        return ERR_BUSY;
+    }
+
+    ret = clear_frame_buffer();
+    for (page = 0U; (page < 8U) && (ret == ERR_OK); page++) {
+        if (lines[page] != NULL) {
+            ret = draw_text(page, lines[page]);
+        }
+    }
+    if (ret != ERR_OK) return ret;
+    G_oled_refresh_requested = true;
+    return ERR_OK;
+}
+
 #ifdef INCLUDE_TESTS
 int Oled_TestRenderSensorData(const Oled_SensorData_t *data)
 {
@@ -457,8 +535,22 @@ int Oled_TestRenderSensorData(const Oled_SensorData_t *data)
 }
 #endif
 
+static int init_failed_retry(int error_code)
+{
+    if (G_oled_init_retries > 0U) {
+        G_oled_init_retries--;
+        (void)BSP_I2C_Abort();
+        G_oled_wait_ticks = 0U;
+        G_oled_state = OLED_STATE_POWERUP_WAIT;
+        return ERR_OK;
+    }
+    return set_fault(error_code);
+}
+
 int Oled_Service(void)
 {
+    int ret;
+
     if (!G_oled_initialized) return ERR_NOT_INIT;
 
     switch (G_oled_state) {
@@ -470,10 +562,23 @@ int Oled_Service(void)
             }
             return ERR_OK;
         case OLED_STATE_INIT_START:
-            return start_transfer(k_oled_init_sequence,
+            ret = start_transfer(k_oled_init_sequence,
                 (uint16_t)sizeof(k_oled_init_sequence), OLED_STATE_INIT_WAIT);
+            if (ret != ERR_OK) return init_failed_retry(ret);
+            return ERR_OK;
         case OLED_STATE_INIT_WAIT:
-            return wait_transfer(OLED_STATE_READY);
+            ret = BSP_I2C_GetResult();
+            if (ret == ERR_BUSY) {
+                G_oled_wait_ticks++;
+                if (G_oled_wait_ticks < OLED_TRANSFER_TIMEOUT_TICKS) return ERR_OK;
+                ret = BSP_I2C_Abort();
+                if (ret != ERR_OK) return init_failed_retry(ret);
+                return init_failed_retry(ERR_TIMEOUT);
+            }
+            if (ret != ERR_OK) return init_failed_retry(ret);
+            G_oled_wait_ticks = 0U;
+            G_oled_state = OLED_STATE_READY;
+            return ERR_OK;
         case OLED_STATE_READY:
             if (G_oled_refresh_requested) {
                 G_oled_page = 0U;

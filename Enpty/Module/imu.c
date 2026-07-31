@@ -7,7 +7,7 @@
  * @初始化顺序:
  *   1. Dummy SPI 读 → 加速度计 I2C→SPI 模式切换
  *   2. 验证 ACC_CHIP_ID (0x1E) + GYRO_CHIP_ID (0x0F)
- *   3. 加速度计: PWR_CONF=0x00 → PWR_CTRL=0x04 → 等 450us
+ *   3. 加速度计: PWR_CONF=0x00 → PWR_CTRL=0x04 → 等 5ms
  *   4. 配置加速度计量程 + ODR
  *   5. 配置陀螺仪量程 + 带宽
  */
@@ -25,6 +25,7 @@
 
 /* 加速度计寄存器 */
 #define ACC_REG_CHIP_ID      0x00
+#define ACC_REG_STATUS       0x03
 #define ACC_REG_DATA         0x12
 #define ACC_REG_TEMP_MSB     0x22
 #define ACC_REG_TEMP_LSB     0x23
@@ -45,6 +46,7 @@
 #define GYRO_CHIP_ID_EXPECTED  0x0F
 #define ACC_PWR_ACTIVE         0x00
 #define ACC_PWR_ON             0x04
+#define ACC_STATUS_DATA_READY   0x80
 #define GYRO_LPM1_SUSPEND      0x80
 
 /* 温度传感器: 11-bit 有符号, 0.125°C/LSB, 偏移 23°C, 更新周期 ~1.28s */
@@ -60,7 +62,7 @@
  *  模块状态
  * ================================================================ */
 
-static bool g_imu_initialized = false;
+static Imu_Mode_t g_imu_mode = IMU_MODE_OFF;
 static uint8_t g_accel_range_id = BMI088_ACCEL_RANGE;
 static uint8_t g_gyro_range_id  = BMI088_GYRO_RANGE;
 
@@ -187,84 +189,128 @@ static int convert_raw(const uint8_t raw[6], const float scale_table[],
  *  生命周期 API
  * ================================================================ */
 
-int Imu_Init(void)
+static int accel_init_common(void)
 {
     uint8_t id;
-    int     ret;
+    int ret;
 
     BSP_SPI_CS_Accel_Disable();
     BSP_SPI_CS_Gyro_Disable();
 
-    /*
-     * 加速度计 I2C→SPI 模式切换:
-     * BMI088 加速度计上电默认 I2C 模式, 必须通过 CSB1 上升沿触发切换。
-     * 严格按照手册: CS low → 发 cmd → 读 1 个 dummy → CS high (上升沿触发切换)
-     * 多余的 SPI 字节在 I2C 模式下可能被误解析为 I2C 写入, 破坏内部状态。
-     */
-    BSP_SPI_CS_Accel_Enable();
-    BSP_SPI_Transfer(0x80 | ACC_REG_CHIP_ID, NULL);
-    BSP_SPI_Transfer(0xFF, NULL);
-    BSP_SPI_CS_Accel_Disable();
-    BSP_Delay_cycles(80000);  /* 1ms 稳定等待, 确保模式切换完成 */
+    /* A CS rising edge after the dummy read switches the accel die to SPI. */
+    ret = BSP_SPI_CS_Accel_Enable();
+    if (ret != ERR_OK) return ret;
+    (void)BSP_SPI_Transfer(0x80U | ACC_REG_CHIP_ID, NULL);
+    (void)BSP_SPI_Transfer(0xFFU, NULL);
+    (void)BSP_SPI_CS_Accel_Disable();
+    BSP_Delay_cycles(80000U);
 
-    /* 验证 CHIP_ID */
     ret = accel_read_reg(ACC_REG_CHIP_ID, &id);
     if (ret != ERR_OK) return ret;
     if (id != ACC_CHIP_ID_EXPECTED) return ERR_NACK;
 
-    ret = gyro_read_reg(GYRO_REG_CHIP_ID, &id);
-    if (ret != ERR_OK) return ret;
-    if (id != GYRO_CHIP_ID_EXPECTED) return ERR_NACK;
-
-    /* 加速度计上电 — PWR_CONF 和 PWR_CTRL 之间需要 10us 模式切换间隙 */
     ret = accel_write_reg(ACC_REG_PWR_CONF, ACC_PWR_ACTIVE);
     if (ret != ERR_OK) return ret;
-    BSP_Delay_cycles(800);  /* 10us @ 80MHz */
+    BSP_Delay_cycles(400000U);
 
     ret = accel_write_reg(ACC_REG_PWR_CTRL, ACC_PWR_ON);
     if (ret != ERR_OK) return ret;
+    BSP_Delay_cycles(800000U);
 
-    BSP_Delay_cycles(36000);  /* 450us @ 80MHz */
-
-    /* 配置量程和 ODR */
     ret = accel_write_reg(ACC_REG_RANGE, g_accel_range_id);
     if (ret != ERR_OK) return ret;
+    return accel_write_reg(ACC_REG_CONF, BMI088_ACCEL_CONF);
+}
 
-    ret = accel_write_reg(ACC_REG_CONF, BMI088_ACCEL_CONF);
+int Imu_InitAccelOnly(void)
+{
+    int ret;
+
+    g_imu_mode = IMU_MODE_OFF;
+    ret = accel_init_common();
     if (ret != ERR_OK) return ret;
 
+    /* Gyro is unused by this application; suspend it after accel startup. */
+    (void)gyro_write_reg(GYRO_REG_LPM1, GYRO_LPM1_SUSPEND);
+    g_imu_mode = IMU_MODE_ACCEL_ONLY;
+    return ERR_OK;
+}
+
+int Imu_Init(void)
+{
+    uint8_t id;
+    int ret = accel_init_common();
+    if (ret != ERR_OK) {
+        g_imu_mode = IMU_MODE_OFF;
+        return ret;
+    }
+
+    ret = gyro_read_reg(GYRO_REG_CHIP_ID, &id);
+    if ((ret != ERR_OK) || (id != GYRO_CHIP_ID_EXPECTED)) {
+        g_imu_mode = IMU_MODE_ACCEL_ONLY;
+        return (ret != ERR_OK) ? ret : ERR_NACK;
+    }
     ret = gyro_write_reg(GYRO_REG_RANGE, g_gyro_range_id);
-    if (ret != ERR_OK) return ret;
+    if (ret == ERR_OK) {
+        ret = gyro_write_reg(GYRO_REG_BANDWIDTH, BMI088_GYRO_BANDWIDTH);
+    }
+    if (ret != ERR_OK) {
+        g_imu_mode = IMU_MODE_ACCEL_ONLY;
+        return ret;
+    }
 
-    ret = gyro_write_reg(GYRO_REG_BANDWIDTH, BMI088_GYRO_BANDWIDTH);
-    if (ret != ERR_OK) return ret;
-
-    g_imu_initialized = true;
+    g_imu_mode = IMU_MODE_FULL;
     return ERR_OK;
 }
 
 int Imu_DeInit(void)
 {
-    (void)accel_write_reg(ACC_REG_PWR_CTRL, ACC_PWR_ACTIVE);
-    (void)gyro_write_reg(GYRO_REG_LPM1, GYRO_LPM1_SUSPEND);
-
-    g_imu_initialized = false;
+    if (g_imu_mode != IMU_MODE_OFF) {
+        (void)accel_write_reg(ACC_REG_PWR_CTRL, ACC_PWR_ACTIVE);
+        (void)gyro_write_reg(GYRO_REG_LPM1, GYRO_LPM1_SUSPEND);
+    }
+    g_imu_mode = IMU_MODE_OFF;
     return ERR_OK;
+}
+
+int Imu_AccelSelfTest(void)
+{
+    uint8_t id;
+    int ret;
+
+    if (g_imu_mode == IMU_MODE_OFF) return ERR_NOT_INIT;
+    ret = accel_read_reg(ACC_REG_CHIP_ID, &id);
+    if (ret != ERR_OK) return ret;
+    return (id == ACC_CHIP_ID_EXPECTED) ? ERR_OK : ERR_NACK;
 }
 
 int Imu_SelfTest(void)
 {
     uint8_t id;
-    int     ret;
-
-    ret = accel_read_reg(ACC_REG_CHIP_ID, &id);
+    int ret = Imu_AccelSelfTest();
     if (ret != ERR_OK) return ret;
-    if (id != ACC_CHIP_ID_EXPECTED) return ERR_NACK;
+    if (g_imu_mode != IMU_MODE_FULL) return ERR_OK;
 
     ret = gyro_read_reg(GYRO_REG_CHIP_ID, &id);
     if (ret != ERR_OK) return ret;
-    if (id != GYRO_CHIP_ID_EXPECTED) return ERR_NACK;
+    return (id == GYRO_CHIP_ID_EXPECTED) ? ERR_OK : ERR_NACK;
+}
 
+Imu_Mode_t Imu_GetMode(void)
+{
+    return g_imu_mode;
+}
+
+int Imu_IsAccelDataReady(bool *ready)
+{
+    uint8_t status;
+    int ret;
+
+    if (ready == NULL) return ERR_PARAM;
+    if (g_imu_mode == IMU_MODE_OFF) return ERR_NOT_INIT;
+    ret = accel_read_reg(ACC_REG_STATUS, &status);
+    if (ret != ERR_OK) return ret;
+    *ready = ((status & ACC_STATUS_DATA_READY) != 0U);
     return ERR_OK;
 }
 
@@ -278,7 +324,7 @@ int Imu_ReadAccel(Imu_Vec3_t *data)
     uint8_t raw[6];
 
     if (data == NULL) return ERR_PARAM;
-    if (!g_imu_initialized) return ERR_NOT_INIT;
+    if (g_imu_mode == IMU_MODE_OFF) return ERR_NOT_INIT;
 
     ret = BSP_SPI_CS_Accel_Enable();
     if (ret != ERR_OK) return ret;
@@ -298,7 +344,7 @@ int Imu_ReadGyro(Imu_Vec3_t *data)
     uint8_t raw[6];
 
     if (data == NULL) return ERR_PARAM;
-    if (!g_imu_initialized) return ERR_NOT_INIT;
+    if (g_imu_mode != IMU_MODE_FULL) return ERR_NOT_INIT;
 
     ret = BSP_SPI_CS_Gyro_Enable();
     if (ret != ERR_OK) return ret;
@@ -318,7 +364,7 @@ int Imu_ReadTemp(float *temp)
     int16_t temp_11bit;
 
     if (temp == NULL) return ERR_PARAM;
-    if (!g_imu_initialized) return ERR_NOT_INIT;
+    if (g_imu_mode == IMU_MODE_OFF) return ERR_NOT_INIT;
 
     ret = accel_read_reg(ACC_REG_TEMP_MSB, &msb);
     if (ret != ERR_OK) return ret;
