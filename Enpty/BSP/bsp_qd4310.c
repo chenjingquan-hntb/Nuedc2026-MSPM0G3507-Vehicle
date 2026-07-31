@@ -52,6 +52,7 @@ typedef struct {
     uint8_t one_shot_command;
     uint16_t one_shot_value;
     uint8_t next_discovery_node_id;
+    uint8_t preferred_probe_count;
     bool has_feedback;
     bool target_valid;
     bool target_pending;
@@ -234,7 +235,20 @@ static void drain_feedback(uint32_t now)
     }
 }
 
-static bool can_is_healthy(void)
+static bool can_is_operational(void)
+{
+    BSP_CAN_Status_t can_status;
+    int ret = BSP_CAN_GetStatus(&can_status);
+
+    if (ret == ERR_NOT_INIT) return false;
+    if ((ret == ERR_COMM_LOST) || can_status.bus_off ||
+        can_status.recovering) {
+        return false;
+    }
+    return true;
+}
+
+static bool can_is_control_ready(void)
 {
     BSP_CAN_Status_t can_status;
     int ret = BSP_CAN_GetStatus(&can_status);
@@ -269,7 +283,7 @@ static int queue_one_shot(uint8_t command, bool require_disabled)
 {
     if (!G_qd4310.status.initialized) return ERR_NOT_INIT;
     if (G_qd4310.status.armed || G_qd4310.one_shot_pending) return ERR_BUSY;
-    if (!can_is_healthy()) return ERR_COMM_LOST;
+    if (!can_is_operational()) return ERR_COMM_LOST;
 
     refresh_feedback_age(AppTick_Get());
     if (!G_qd4310.status.online) return ERR_COMM_LOST;
@@ -287,7 +301,7 @@ int BSP_QD4310_Init(void)
 
     if (G_qd4310.status.initialized) return ERR_BUSY;
     if (QD4310_NODE_ID > 0x0FU) return ERR_RANGE;
-    if (!can_is_healthy()) return ERR_NOT_INIT;
+    if (!can_is_operational()) return ERR_NOT_INIT;
 
     now = AppTick_Get();
     (void)memset(&G_qd4310, 0, sizeof(G_qd4310));
@@ -302,7 +316,9 @@ int BSP_QD4310_Init(void)
     G_qd4310.init_tick = now;
     G_qd4310.last_tx_tick =
         now - QD4310_DISCOVERY_POLL_PERIOD_MS;
-    G_qd4310.next_discovery_node_id = QD4310_NODE_ID;
+    G_qd4310.next_discovery_node_id =
+        (QD4310_NODE_ID == 0U) ? 1U : 0U;
+    G_qd4310.preferred_probe_count = 0U;
     G_qd4310.disable_pending = G_qd4310.status.node_id_detected;
     return ERR_OK;
 }
@@ -332,9 +348,22 @@ int BSP_QD4310_Service(void)
     drain_feedback(now);
     refresh_feedback_age(now);
 
-    if (!can_is_healthy()) {
-        latch_safety_stop(BSP_QD4310_STOP_CAN_FAULT);
-        return ERR_OK;
+    {
+        BSP_CAN_Status_t can_status;
+        int can_ret = BSP_CAN_GetStatus(&can_status);
+
+        if ((can_ret == ERR_NOT_INIT) || (can_ret == ERR_COMM_LOST) ||
+            can_status.bus_off || can_status.recovering) {
+            latch_safety_stop(BSP_QD4310_STOP_CAN_FAULT);
+            return ERR_OK;
+        }
+        /* An error-passive bus is unsafe for closed-loop motion, but it must
+         * not stop discovery while disarmed. Keeping NOP probes alive lets a
+         * QD4310 that powers up after the MCU ACK a frame and recover the bus. */
+        if (can_status.error_passive && G_qd4310.status.armed) {
+            latch_safety_stop(BSP_QD4310_STOP_CAN_FAULT);
+            return ERR_OK;
+        }
     }
 
     elapsed_since_tx = now - G_qd4310.last_tx_tick;
@@ -342,14 +371,37 @@ int BSP_QD4310_Service(void)
     if (!G_qd4310.status.node_id_detected) {
         if ((QD4310_AUTO_DISCOVERY_ENABLED != 0U) &&
             (elapsed_since_tx >= QD4310_DISCOVERY_POLL_PERIOD_MS)) {
-            uint8_t probe_id = G_qd4310.next_discovery_node_id;
+            uint8_t probe_id;
+            bool preferred_probe =
+                (G_qd4310.preferred_probe_count <
+                 QD4310_DISCOVERY_PREFERRED_PROBES);
+
+            if (preferred_probe) {
+                probe_id = QD4310_NODE_ID;
+            } else {
+                probe_id = G_qd4310.next_discovery_node_id;
+                if (probe_id == QD4310_NODE_ID) {
+                    probe_id = (uint8_t)((probe_id + 1U) &
+                                         QD4310_NODE_ID_MAX);
+                }
+            }
 
             ret = send_command_to_node(probe_id, QD4310_COMMAND_NOP, 0U, now);
             if (ret == ERR_OK) {
                 G_qd4310.status.discovery_probe_id = probe_id;
                 G_qd4310.status.discovery_probe_count++;
-                G_qd4310.next_discovery_node_id =
-                    (uint8_t)((probe_id + 1U) & QD4310_NODE_ID_MAX);
+                if (preferred_probe) {
+                    G_qd4310.preferred_probe_count++;
+                } else {
+                    G_qd4310.preferred_probe_count = 0U;
+                    G_qd4310.next_discovery_node_id =
+                        (uint8_t)((probe_id + 1U) & QD4310_NODE_ID_MAX);
+                    if (G_qd4310.next_discovery_node_id == QD4310_NODE_ID) {
+                        G_qd4310.next_discovery_node_id =
+                            (uint8_t)((G_qd4310.next_discovery_node_id + 1U) &
+                                     QD4310_NODE_ID_MAX);
+                    }
+                }
             }
         }
         return ERR_OK;
@@ -412,7 +464,7 @@ int BSP_QD4310_Service(void)
 int BSP_QD4310_SelfTest(void)
 {
     if (!G_qd4310.status.initialized) return ERR_NOT_INIT;
-    if (!can_is_healthy()) return ERR_COMM_LOST;
+    if (!can_is_control_ready()) return ERR_COMM_LOST;
     refresh_feedback_age(AppTick_Get());
     if (!G_qd4310.status.online) return ERR_COMM_LOST;
     if (G_qd4310.status.error_flags != 0U) return ERR_FAULT;
@@ -425,7 +477,7 @@ int BSP_QD4310_Arm(void)
 
     if (!G_qd4310.status.initialized) return ERR_NOT_INIT;
     if (G_qd4310.status.armed) return ERR_BUSY;
-    if (!can_is_healthy()) return ERR_COMM_LOST;
+    if (!can_is_control_ready()) return ERR_COMM_LOST;
 
     now = AppTick_Get();
     refresh_feedback_age(now);

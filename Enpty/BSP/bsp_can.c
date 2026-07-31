@@ -280,7 +280,11 @@ int BSP_CAN_SendAsync(const BSP_CAN_Frame_t *frame)
         (frame->length > BSP_CAN_DATA_MAX_LENGTH)) return ERR_RANGE;
     if (!G_can_initialized) return ERR_NOT_INIT;
     if (G_can_status.bus_off) return ERR_COMM_LOST;
-    if (G_can_status.error_passive || G_can_status.recovering) return ERR_BUSY;
+    /* Error-passive is recoverable only if the controller is allowed to keep
+     * transmitting. This is especially important when the actuator powers up
+     * later than the MCU: a valid frame must remain possible so it can be ACKed
+     * and bring the transmit error counter back down. */
+    if (G_can_status.recovering) return ERR_BUSY;
     if (G_can_tx_queue.count >= BSP_CAN_TX_QUEUE_SIZE) {
         G_can_status.tx_overflow_count++;
         return ERR_BUSY;
