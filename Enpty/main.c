@@ -73,7 +73,9 @@ static bool G_oled_degraded;
 #if APP_CAN_ENABLED && APP_QD4310_ENABLED
 static float G_rocker_forward_accel_mps2;
 static float G_rocker_feedforward_rad;
+static float G_rocker_pipe_request_rad;
 static float G_rocker_pipe_command_rad;
+static bool G_rocker_pipe_saturated;
 #define ROCKER_TWO_PI_MRAD         6283U
 #define ROCKER_HALF_TURN_MRAD      (ROCKER_TWO_PI_MRAD / 2U)
 
@@ -293,7 +295,7 @@ static int telemetry_report_task(void)
     switch (G_telemetry_report_step) {
         case TELEMETRY_REPORT_ACCEL:
             ret = Debug_Log(LOG_INFO, "ACC",
-                            "st=%s cal=%u/%u raw=%.1f,%.1f,%.1fmg off=%.1f,%.1fmg filt=%.3f,%.3fmps2 fwd=%.3fmps2 ff=%.2fdeg pipe=%.2fdeg seq=%lu valid=%u",
+                            "st=%s cal=%u/%u raw=%.1f,%.1f,%.1fmg off=%.1f,%.1fmg filt=%.3f,%.3fmps2 fwd=%.3fmps2 ff=%.2fdeg req=%.2fdeg pipe=%.2fdeg sat=%u seq=%lu valid=%u",
                             AccelProcessor_StateName(G_accel_status.state),
                             (unsigned int)G_accel_status.calibration_samples,
                             (unsigned int)G_accel_status.calibration_target,
@@ -305,9 +307,11 @@ static int telemetry_report_task(void)
 #if APP_CAN_ENABLED && APP_QD4310_ENABLED
                             G_rocker_forward_accel_mps2,
                             G_rocker_feedforward_rad * 57.29577951308232f,
+                            G_rocker_pipe_request_rad * 57.29577951308232f,
                             G_rocker_pipe_command_rad * 57.29577951308232f,
+                            G_rocker_pipe_saturated ? 1U : 0U,
 #else
-                            0.0f, 0.0f, 0.0f,
+                            0.0f, 0.0f, 0.0f, 0.0f, 0U,
 #endif
                             G_accel_output.sequence,
                             G_accel_output.valid ? 1U : 0U);
@@ -517,10 +521,14 @@ static int rocker_compute_motor_target(uint16_t *target_mrad)
     G_rocker_feedforward_rad =
         RockerKinematics_ForwardAccelToBallCompensationRad(
             forward_accel_mps2);
-    pipe_angle_cmd_rad =
+    G_rocker_pipe_request_rad =
         ROCKER_PIPE_ANGLE_SP_RAD + G_rocker_feedforward_rad +
         ROCKER_PIPE_ANGLE_TRIM_RAD;
+    pipe_angle_cmd_rad = RockerKinematics_ClampPipeAngleRad(
+        G_rocker_pipe_request_rad);
     G_rocker_pipe_command_rad = pipe_angle_cmd_rad;
+    G_rocker_pipe_saturated =
+        (pipe_angle_cmd_rad != G_rocker_pipe_request_rad);
     *target_mrad =
         RockerKinematics_PipeAngleToMotorMilliRad(pipe_angle_cmd_rad);
     return ERR_OK;
@@ -1061,9 +1069,31 @@ static int line_sensor_report_task(void)
 /** @brief Execute one cycle of PD line-following control (200Hz). */
 static int line_follower_service_task(void)
 {
-    int ret = LineFollower_Service();
-    if ((ret == ERR_BUSY) || (ret == ERR_STRATEGY) || (ret == ERR_NOT_INIT)) return ERR_OK;
-    return ret;
+#if APP_CAN_ENABLED && APP_QD4310_ENABLED
+    LineFollower_State_t line_state;
+    AppQdControl_Status_t qd_status;
+
+    if ((LineFollower_GetState(&line_state) == ERR_OK) &&
+        ((line_state == LINE_FOLLOWER_STARTUP) ||
+         (line_state == LINE_FOLLOWER_FOLLOWING))) {
+        if ((AppQdControl_GetStatus(&qd_status) != ERR_OK) ||
+            !qd_status.available || qd_status.restart_pending ||
+            (qd_status.state != APP_QD_CONTROL_STATE_RUNNING) ||
+            (qd_status.fault != APP_QD_CONTROL_FAULT_NONE)) {
+            (void)LineFollower_Stop();
+            return ERR_OK;
+        }
+    }
+#endif
+
+    {
+        int ret = LineFollower_Service();
+        if ((ret == ERR_BUSY) || (ret == ERR_STRATEGY) ||
+            (ret == ERR_NOT_INIT)) {
+            return ERR_OK;
+        }
+        return ret;
+    }
 }
 
 /** @brief Debounce and latch button edges (200Hz). */
@@ -1152,7 +1182,7 @@ static bool try_init_module(const char *name, int (*init_fn)(void),
  * 初始化按依赖关系分为 5 个阶段，每阶段间有冷启动延时：
  *   Phase 1: 总线 (SPI/UART/I2C) + Debug — 致命
  *   Phase 2: 持久化存储 — 致命
- *   Phase 3: OLED 显示 — 致命（提前初始化以显示后续错误）
+ *   Phase 3: OLED display (non-critical; failure must not block CAN/QD4310)
  *   Phase 4: 传感器/执行器 — 非致命
  *   Phase 5: BMI088 acceleration-only feed-forward - non-critical
  */
@@ -1198,21 +1228,32 @@ static int initialize_sensor_stack(void)
     (void)Debug_Log(LOG_INFO, "SYS", "Phase 2 complete — storage ready");
 
     /* ============================================================
-     * Phase 3: OLED 显示 (致命 — 提前初始化，便于展示后续错误)
+     * Phase 3: OLED display (non-critical; failure must not block CAN/QD4310)
      * ============================================================ */
     coldstart_delay_ms(COLDSTART_OLED_VDD_MS);
+    G_oled_degraded = false;
     ret = Oled_Init();
     if (ret != ERR_OK) {
-        (void)Debug_Log(LOG_FATAL, "OLED", "Blocking init failed, err=%d", ret);
-        return ret;
+        /* OLED is a non-critical UI device. Do not stop CAN/QD4310 and the
+         * motion stack merely because the display is absent or its I2C bus
+         * is temporarily unavailable during power-up. */
+        (void)Debug_Log(LOG_ERROR, "OLED",
+                        "Blocking init failed, err=%d - display disabled",
+                        ret);
+        G_oled_degraded = true;
+    } else {
+        ret = Oled_SelfTest();
+        if ((ret != ERR_OK) && (ret != ERR_BUSY)) {
+            (void)Debug_Log(LOG_ERROR, "OLED", "SelfTest failed, err=%d", ret);
+            (void)Oled_DeInit();
+            G_oled_degraded = true;
+        } else {
+            (void)Debug_Log(LOG_INFO, "OLED",
+                            "SSD1315 ready after blocking init");
+        }
     }
-    ret = Oled_SelfTest();
-    if ((ret != ERR_OK) && (ret != ERR_BUSY)) {
-        (void)Debug_Log(LOG_ERROR, "OLED", "SelfTest failed, err=%d", ret);
-        return degrade_oled(ret);
-    }
-    (void)Debug_Log(LOG_INFO, "OLED", "SSD1315 ready after blocking init");
-    (void)Debug_Log(LOG_INFO, "SYS", "Phase 3 complete — display up");
+    (void)Debug_Log(LOG_INFO, "SYS", "Phase 3 complete - display %s",
+                    G_oled_degraded ? "degraded" : "up");
 
     /* ============================================================
      * Phase 4: 传感器与执行器 (非致命)

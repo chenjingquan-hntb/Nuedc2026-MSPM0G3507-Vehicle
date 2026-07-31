@@ -20,7 +20,7 @@
 #define ACCEL_SAMPLE_RATE_HZ                400.0f
 #define ACCEL_SETTLING_TIME_MS              200U
 #define ACCEL_CALIBRATION_SAMPLE_COUNT      1000U
-#define ACCEL_FILTER_CUTOFF_HZ                10.0f
+#define ACCEL_FILTER_CUTOFF_HZ              5.0f
 #define ACCEL_GRAVITY_MPS2                  9.80665f
 #define ACCEL_CALIBRATION_XY_LIMIT_MG       300.0f
 #define ACCEL_CALIBRATION_Z_TOLERANCE_MG    300.0f
@@ -35,19 +35,19 @@
  * is phi_ff = -atan2(gain * a_forward, g).
  */
 #define ROCKER_FORWARD_ACCEL_AXIS           1U
-#define ROCKER_FORWARD_ACCEL_SIGN          (+1)
-#define ROCKER_ACCEL_FEEDFORWARD_GAIN       1.0f
+#define ROCKER_FORWARD_ACCEL_SIGN          (-1)
+#define ROCKER_ACCEL_FEEDFORWARD_GAIN        1.14f
 /* Continuous deadband: values outside it retain value-deadband continuity. */
 #define ROCKER_ACCEL_DEADBAND_MIN_MPS2       0.03f
 #define ROCKER_ACCEL_DEADBAND_MPS2           0.03f
 #define ROCKER_ACCEL_DEADBAND_MAX_MPS2       0.10f
-#define ROCKER_PIPE_ANGLE_SP_RAD                   0.0f
-#define ROCKER_PIPE_ANGLE_TRIM_RAD                 0.0f
-#define ROCKER_ROCKER_LENGTH              148.0f
-#define ROCKER_CRANK_LENGTH               78.0f
-#define ROCKER_COUPLER_LENGTH             35.0f
-#define ROCKER_FRAME_X                   226.0f
-#define ROCKER_FRAME_Y                    35.0f
+#define ROCKER_PIPE_ANGLE_SP_RAD             0.0f
+#define ROCKER_PIPE_ANGLE_TRIM_RAD           0.0f
+#define ROCKER_ROCKER_LENGTH                 148.0f
+#define ROCKER_CRANK_LENGTH                  78.0f
+#define ROCKER_COUPLER_LENGTH                35.0f
+#define ROCKER_FRAME_X                       226.0f
+#define ROCKER_FRAME_Y                       35.0f
 /* QD4310 absolute angle when the motor arm is mechanically horizontal. */
 #define ROCKER_MOTOR_ZERO_DEG              0.0f
 #define ROCKER_MOTOR_DIRECTION           (+1.0f)
@@ -294,7 +294,12 @@
 
 /* Line-follower cascaded control (compile-time defaults; runtime tuned via menu) */
 #define LINE_FOLLOWER_SERVICE_PERIOD_MS      5U
+#define LINE_FOLLOWER_SPEED_RAMP_MS         500U
 #define LINE_FOLLOWER_INTEGRAL_MAX           2000
+
+#if (LINE_FOLLOWER_SPEED_RAMP_MS < LINE_FOLLOWER_SERVICE_PERIOD_MS)
+#error "LINE_FOLLOWER_SPEED_RAMP_MS must cover at least one service period"
+#endif
 
 /* Menu & button service timing */
 #define MENU_SERVICE_PERIOD_MS               50U

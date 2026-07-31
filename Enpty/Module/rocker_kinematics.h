@@ -7,6 +7,9 @@
 extern "C" {
 #endif
 
+/** Clamp a requested pipe angle to the mechanically configured range [rad]. */
+float RockerKinematics_ClampPipeAngleRad(float pipe_angle_rad);
+
 /** Convert a pipe-angle target to motor angle relative to software zero [deg]. */
 float RockerKinematics_PipeAngleToMotorDeg(float pipe_angle_rad);
 

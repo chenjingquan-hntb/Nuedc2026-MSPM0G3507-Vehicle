@@ -114,14 +114,20 @@ static float rocker_clampf(float value, float lower, float upper)
     return (value < lower) ? lower : ((value > upper) ? upper : value);
 }
 
+float RockerKinematics_ClampPipeAngleRad(float pipe_angle_rad)
+{
+    if (!isfinite(pipe_angle_rad)) return 0.0f;
+    return rocker_clampf(pipe_angle_rad,
+                         -ROCKER_PIPE_ANGLE_LIMIT_RAD,
+                         ROCKER_PIPE_ANGLE_LIMIT_RAD);
+}
+
 float RockerKinematics_PipeAngleToMotorDeg(float pipe_angle_rad)
 {
     const float frame_diagonal = sqrtf((ROCKER_FRAME_X * ROCKER_FRAME_X) +
                                        (ROCKER_FRAME_Y * ROCKER_FRAME_Y));
     const float frame_angle = atan2f(ROCKER_FRAME_Y, ROCKER_FRAME_X);
-    float pipe_angle = rocker_clampf(pipe_angle_rad,
-                                      -ROCKER_PIPE_ANGLE_LIMIT_RAD,
-                                      ROCKER_PIPE_ANGLE_LIMIT_RAD);
+    float pipe_angle = RockerKinematics_ClampPipeAngleRad(pipe_angle_rad);
     float a2 = frame_angle - pipe_angle;
     float l2;
     float a3;

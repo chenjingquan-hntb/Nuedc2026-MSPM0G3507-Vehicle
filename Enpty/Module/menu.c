@@ -450,7 +450,27 @@ static int render_qd_status(char lines[8][21 + 1])
 /* ---- Actions ---- */
 static int action_start_q1(void)
 {
-    int ret = LineFollower_Init();
+    int ret;
+#if APP_CAN_ENABLED && APP_QD4310_ENABLED
+    AppQdControl_Status_t qd_status;
+
+    ret = AppQdControl_GetStatus(&qd_status);
+    if (ret != ERR_OK) {
+        G_q1_running = false;
+        G_qd_action_result = ret;
+        return ret;
+    }
+    if (!qd_status.available || qd_status.restart_pending ||
+        (qd_status.state != APP_QD_CONTROL_STATE_RUNNING) ||
+        (qd_status.fault != APP_QD_CONTROL_FAULT_NONE)) {
+        G_q1_running = false;
+        G_qd_action_result = ERR_BUSY;
+        return ERR_BUSY;
+    }
+    G_qd_action_result = ERR_OK;
+#endif
+
+    ret = LineFollower_Init();
     if (ret == ERR_BUSY) {
         (void)LineFollower_Stop();
         ret = LineFollower_Init();
