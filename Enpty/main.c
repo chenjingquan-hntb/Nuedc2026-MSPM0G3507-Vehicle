@@ -465,11 +465,44 @@ static int oled_display_task(void)
 {
     Oled_SensorData_t display_data = {0};
     LineSensor_Data_t line_data;
+    LineFollower_State_t line_follower_state;
+    uint32_t race_elapsed_ms;
+    uint32_t race_second;
+    bool race_finished;
+    static uint32_t last_race_second = UINT32_MAX;
+    static bool last_race_finished = false;
+    /* 菜单/其他画面抢占期间置位，退出后强制重绘比赛帧。 */
+    static bool race_frame_stale = true;
     uint8_t channel;
     int ret;
 
     if (G_oled_degraded) return ERR_OK;
-    if (Menu_OwnsDisplay()) return ERR_OK;
+    if (Menu_OwnsDisplay()) {
+        race_frame_stale = true;
+        return ERR_OK;
+    }
+
+    /* Q1 比赛期间独占显示：大字正计时，到达终点后冻结。计时内容 1Hz 才
+     * 变化，同秒跳过重绘，避免每 100ms 全帧刷新空耗 I2C 总线。 */
+    if ((LineFollower_GetState(&line_follower_state) == ERR_OK) &&
+        ((line_follower_state == LINE_FOLLOWER_STARTUP) ||
+         (line_follower_state == LINE_FOLLOWER_FOLLOWING) ||
+         (line_follower_state == LINE_FOLLOWER_FINISHED)) &&
+        (LineFollower_GetRaceTimer(&race_elapsed_ms) == ERR_OK)) {
+        race_second = race_elapsed_ms / 1000U;
+        race_finished = (line_follower_state == LINE_FOLLOWER_FINISHED);
+        if (!race_frame_stale && (race_second == last_race_second) &&
+            (race_finished == last_race_finished)) {
+            return ERR_OK;
+        }
+        race_frame_stale = false;
+        last_race_second = race_second;
+        last_race_finished = race_finished;
+        ret = Oled_ShowRaceTimer(race_elapsed_ms, race_finished);
+        if (ret == ERR_BUSY) return ERR_OK;
+        return (ret == ERR_OK) ? ERR_OK : degrade_oled(ret);
+    }
+
     ret = LineSensor_GetData(&line_data);
     if (ret == ERR_BUSY) return ERR_OK;
     if (ret != ERR_OK) return ret;
@@ -692,27 +725,10 @@ static int rocker_control_task(void)
         return ERR_OK;
     }
 
-    if (G_accel_status.state != ACCEL_PROCESSOR_READY) {
-        if (status.armed || status.enabled) {
-            (void)BSP_QD4310_Disarm();
-        }
-        rocker_startup_reset(now);
-        return ERR_OK;
-    }
-
-    if (!G_accel_output.valid ||
-        ((now - G_accel_output.timestamp_ms) > ACCEL_CONTROL_MAX_AGE_MS)) {
-        uint32_t sample_age_ms = now - G_accel_output.timestamp_ms;
-
-        if (status.armed || status.enabled) {
-            rocker_startup_fail(APP_QD_CONTROL_FAULT_ACCEL_TIMEOUT,
-                                (int32_t)sample_age_ms);
-        } else {
-            rocker_startup_reset(now);
-        }
-        return ERR_OK;
-    }
-
+    /* QD4310 归零与角度保持不依赖加速度计：accel 未就绪（上电标定中、
+     * 循迹标定摆放震动导致样本重置）时照常执行，不失能。accel 数据
+     * 就绪与否由 HANDOVER/RUNNING 的目标计算超时自然承接：无有效数据时
+     * 命令不更新，QD 角度闭环自保持；就绪后自动接上前馈。 */
     if (!status.online) return ERR_OK;
 
     switch (G_rocker_startup.state) {
@@ -1069,31 +1085,15 @@ static int line_sensor_report_task(void)
 /** @brief Execute one cycle of PD line-following control (200Hz). */
 static int line_follower_service_task(void)
 {
-#if APP_CAN_ENABLED && APP_QD4310_ENABLED
-    LineFollower_State_t line_state;
-    AppQdControl_Status_t qd_status;
+    /* Q1 循迹不再联动 QD4310：校准/调试循迹时其状态异常不得停止循迹。
+     * QD4310 由 qd4310_service_task 独立管理。 */
+    int ret = LineFollower_Service();
 
-    if ((LineFollower_GetState(&line_state) == ERR_OK) &&
-        ((line_state == LINE_FOLLOWER_STARTUP) ||
-         (line_state == LINE_FOLLOWER_FOLLOWING))) {
-        if ((AppQdControl_GetStatus(&qd_status) != ERR_OK) ||
-            !qd_status.available || qd_status.restart_pending ||
-            (qd_status.state != APP_QD_CONTROL_STATE_RUNNING) ||
-            (qd_status.fault != APP_QD_CONTROL_FAULT_NONE)) {
-            (void)LineFollower_Stop();
-            return ERR_OK;
-        }
+    if ((ret == ERR_BUSY) || (ret == ERR_STRATEGY) ||
+        (ret == ERR_NOT_INIT)) {
+        return ERR_OK;
     }
-#endif
-
-    {
-        int ret = LineFollower_Service();
-        if ((ret == ERR_BUSY) || (ret == ERR_STRATEGY) ||
-            (ret == ERR_NOT_INIT)) {
-            return ERR_OK;
-        }
-        return ret;
-    }
+    return ret;
 }
 
 /** @brief Debounce and latch button edges (200Hz). */

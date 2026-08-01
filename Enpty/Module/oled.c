@@ -23,6 +23,8 @@
 #define OLED_FRAME_BUFFER_SIZE  (OLED_WIDTH_PIXELS * OLED_PAGE_COUNT)
 #define OLED_GLYPH_COLUMNS      5U
 #define OLED_GLYPH_ADVANCE      6U
+#define OLED_BIG_SCALE          2U
+#define OLED_BIG_GLYPH_ADVANCE  (OLED_GLYPH_ADVANCE * OLED_BIG_SCALE)
 #define OLED_LINE_CHARACTERS    21U
 #define OLED_COMMAND_PACKET_LEN 4U
 #define OLED_DATA_PACKET_LEN    (OLED_WIDTH_PIXELS + 1U)
@@ -179,6 +181,75 @@ static int draw_text(uint8_t page, const char *text)
         }
         text++;
     }
+    return ERR_OK;
+}
+
+/** @brief 2x 缩放绘制一行文本，水平居中，垂直跨两页。 */
+static int draw_text_big(uint8_t top_page, const char *text)
+{
+    uint8_t glyph[OLED_GLYPH_COLUMNS];
+    uint8_t char_count = 0U;
+    uint8_t lower_page;
+    uint16_t x_start;
+    uint16_t x;
+    uint8_t column;
+    uint8_t pixel;
+    int ret;
+
+    if (text == NULL) return ERR_PARAM;
+    if (top_page >= (OLED_PAGE_COUNT - 1U)) return ERR_RANGE;
+    while (text[char_count] != '\0') char_count++;
+    if ((char_count == 0U) ||
+        (char_count > (OLED_WIDTH_PIXELS / OLED_BIG_GLYPH_ADVANCE))) {
+        return ERR_RANGE;
+    }
+
+    x_start = (OLED_WIDTH_PIXELS -
+               ((uint16_t)char_count * OLED_BIG_GLYPH_ADVANCE) -
+               (OLED_BIG_SCALE - 1U)) / 2U;
+    x = x_start;
+    lower_page = (uint8_t)(top_page + 1U);
+
+    while (*text != '\0') {
+        ret = OledFont_GetGlyph(*text, glyph);
+        if ((ret != ERR_OK) && (ret != ERR_NOT_FOUND)) return ret;
+        for (column = 0U; column < OLED_GLYPH_COLUMNS; column++) {
+            for (pixel = 0U; pixel < 8U; pixel++) {
+                uint8_t bit = (uint8_t)(glyph[column] & (1U << pixel));
+                uint8_t page;
+                uint8_t row;
+
+                if (bit == 0U) continue;
+                /* 每源像素展开为 2x2 块；上下两页各存一半。 */
+                page = (pixel < 4U) ? top_page : lower_page;
+                row = (uint8_t)(2U * (pixel & 3U));
+                G_oled_frame_buffer[(page * OLED_WIDTH_PIXELS) + x] |=
+                    (uint8_t)((1U << row) | (1U << (row + 1U)));
+                G_oled_frame_buffer[(page * OLED_WIDTH_PIXELS) + x + 1U] |=
+                    (uint8_t)((1U << row) | (1U << (row + 1U)));
+            }
+            x += OLED_BIG_SCALE;
+        }
+        x += OLED_BIG_SCALE;  /* 字符间隔同步放大 */
+        text++;
+    }
+    return ERR_OK;
+}
+
+/** @brief 将毫秒格式化为 "MM:SS"，超 99:59 时钳制到上限。 */
+static int format_race_time(uint32_t elapsed_ms, char output[6])
+{
+    uint32_t total_seconds;
+
+    if (output == NULL) return ERR_PARAM;
+    total_seconds = elapsed_ms / 1000U;
+    if (total_seconds > 5999U) total_seconds = 5999U;
+    output[0] = (char)('0' + (total_seconds / 600U));
+    output[1] = (char)('0' + ((total_seconds / 60U) % 10U));
+    output[2] = ':';
+    output[3] = (char)('0' + ((total_seconds % 60U) / 10U));
+    output[4] = (char)('0' + (total_seconds % 10U));
+    output[5] = '\0';
     return ERR_OK;
 }
 
@@ -523,6 +594,28 @@ int Oled_ShowMenu(const char *lines[8])
             ret = draw_text(page, lines[page]);
         }
     }
+    if (ret != ERR_OK) return ret;
+    G_oled_refresh_requested = true;
+    return ERR_OK;
+}
+
+int Oled_ShowRaceTimer(uint32_t elapsed_ms, bool finished)
+{
+    char time_text[6];
+    int ret;
+
+    if (!G_oled_initialized) return ERR_NOT_INIT;
+    if (G_oled_state == OLED_STATE_FAULT) return G_oled_last_error;
+    if ((G_oled_state != OLED_STATE_READY) || G_oled_refresh_requested) {
+        return ERR_BUSY;
+    }
+
+    ret = format_race_time(elapsed_ms, time_text);
+    if (ret != ERR_OK) return ret;
+    ret = clear_frame_buffer();
+    if (ret == ERR_OK) ret = draw_text(0U, "Q1 RACE TIME");
+    if (ret == ERR_OK) ret = draw_text_big(1U, time_text);
+    if (ret == ERR_OK) ret = draw_text(6U, finished ? "FINISHED" : "RUNNING");
     if (ret != ERR_OK) return ret;
     G_oled_refresh_requested = true;
     return ERR_OK;

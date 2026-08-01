@@ -58,6 +58,15 @@ int LineFollower_Stop(void);
  */
 int LineFollower_GetState(LineFollower_State_t *state);
 
+/**
+ * @brief   获取比赛正计时 (发车起累计，到达终点后冻结)
+ * @param   elapsed_ms: [out] 已用毫秒数
+ * @retval  ERR_OK: 成功
+ * @retval  ERR_PARAM: elapsed_ms 为 NULL
+ * @retval  ERR_NOT_INIT: 已停止
+ */
+int LineFollower_GetRaceTimer(uint32_t *elapsed_ms);
+
 #ifdef __cplusplus
 }
 #endif

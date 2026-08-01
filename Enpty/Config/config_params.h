@@ -36,7 +36,7 @@
  */
 #define ROCKER_FORWARD_ACCEL_AXIS           1U
 #define ROCKER_FORWARD_ACCEL_SIGN          (-1)
-#define ROCKER_ACCEL_FEEDFORWARD_GAIN        1.14f
+#define ROCKER_ACCEL_FEEDFORWARD_GAIN        1.18f
 /* Continuous deadband: values outside it retain value-deadband continuity. */
 #define ROCKER_ACCEL_DEADBAND_MIN_MPS2       0.03f
 #define ROCKER_ACCEL_DEADBAND_MPS2           0.03f
@@ -294,11 +294,12 @@
 
 /* Line-follower cascaded control (compile-time defaults; runtime tuned via menu) */
 #define LINE_FOLLOWER_SERVICE_PERIOD_MS      5U
-#define LINE_FOLLOWER_SPEED_RAMP_MS         500U
+/* 发车后终点检测的武装延迟 */
+#define LINE_FOLLOWER_FINISH_ARM_MS         500U
 #define LINE_FOLLOWER_INTEGRAL_MAX           2000
 
-#if (LINE_FOLLOWER_SPEED_RAMP_MS < LINE_FOLLOWER_SERVICE_PERIOD_MS)
-#error "LINE_FOLLOWER_SPEED_RAMP_MS must cover at least one service period"
+#if (LINE_FOLLOWER_FINISH_ARM_MS < LINE_FOLLOWER_SERVICE_PERIOD_MS)
+#error "LINE_FOLLOWER_FINISH_ARM_MS must cover at least one service period"
 #endif
 
 /* Menu & button service timing */

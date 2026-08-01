@@ -194,6 +194,18 @@ static int render_navigate(const MenuPage_t *page, uint8_t cursor,
 
     (void)snprintf(lines[0], 22, "%-21s", page->title);
 
+    /* Q1 页标题附加循迹标定状态：无有效标定时发车即丢线。 */
+    if (page == &G_page_q1) {
+        LineSensor_Data_t sensor_data;
+
+        if ((LineSensor_GetData(&sensor_data) == ERR_OK) &&
+            (sensor_data.status != LINE_SENSOR_STATUS_CALIBRATION_INVALID)) {
+            (void)snprintf(lines[0], 22, "Q1 Line Racing OK");
+        } else {
+            (void)snprintf(lines[0], 22, "Q1 Line Racing NC");
+        }
+    }
+
     for (i = scroll; (i < page->item_count) && (display_row < 7U); i++) {
         const MenuItem_t *item = &page->items[i];
         char prefix = (i == cursor) ? '>' : ' ';
@@ -451,29 +463,16 @@ static int render_qd_status(char lines[8][21 + 1])
 static int action_start_q1(void)
 {
     int ret;
-#if APP_CAN_ENABLED && APP_QD4310_ENABLED
-    AppQdControl_Status_t qd_status;
 
-    ret = AppQdControl_GetStatus(&qd_status);
-    if (ret != ERR_OK) {
-        G_q1_running = false;
-        G_qd_action_result = ret;
-        return ret;
-    }
-    if (!qd_status.available || qd_status.restart_pending ||
-        (qd_status.state != APP_QD_CONTROL_STATE_RUNNING) ||
-        (qd_status.fault != APP_QD_CONTROL_FAULT_NONE)) {
-        G_q1_running = false;
-        G_qd_action_result = ERR_BUSY;
-        return ERR_BUSY;
-    }
-    G_qd_action_result = ERR_OK;
-#endif
-
+    /* Q1 循迹独立于 QD4310 平衡执行器：校准/调试循迹时不受其就绪状态拦截。 */
     ret = LineFollower_Init();
     if (ret == ERR_BUSY) {
         (void)LineFollower_Stop();
         ret = LineFollower_Init();
+    }
+    if (ret == ERR_OK) {
+        /* 释放 OLED 显示权：菜单立即切换为大字计时画面。 */
+        G_menu_active = false;
     }
     G_q1_running = (ret == ERR_OK);
     return ret;

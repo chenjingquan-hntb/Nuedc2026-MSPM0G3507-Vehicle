@@ -22,7 +22,7 @@ static int32_t G_last_error_0p1_mm;
 static int32_t G_steer_integral;
 static int32_t G_prev_steer_cmd;
 static uint32_t G_startup_elapsed_ms;
-static uint32_t G_speed_ramp_elapsed_ms;
+static uint32_t G_race_elapsed_ms;
 static uint32_t G_finish_hold_ms;
 static bool G_initialized;
 static bool G_ema_initialized;
@@ -37,7 +37,7 @@ int LineFollower_Init(void)
     G_steer_integral = 0;
     G_prev_steer_cmd = 0;
     G_startup_elapsed_ms = 0U;
-    G_speed_ramp_elapsed_ms = 0U;
+    G_race_elapsed_ms = 0U;
     G_finish_hold_ms = 0U;
     G_initialized = true;
     G_ema_initialized = false;
@@ -52,10 +52,6 @@ int LineFollower_Service(void)
     int16_t left_speed;
     int16_t right_speed;
     int16_t commanded_base_speed;
-    bool speed_ramp_active;
-    int32_t ramp_permille;
-    int32_t ramp_squared;
-    int32_t smooth_permille;
     int ret;
 
     if (!G_initialized) return ERR_NOT_INIT;
@@ -106,37 +102,20 @@ int LineFollower_Service(void)
             return BSP_Motor_SetSpeed(BSP_MOTOR_B, 0);
         }
         G_state = LINE_FOLLOWER_FOLLOWING;
-        G_speed_ramp_elapsed_ms = 0U;
     }
 
-    /* A slow traction ramp lets the stable 5 Hz acceleration path track the
-     * startup transient without exposing the rocker to the 10 Hz vibration. */
-    speed_ramp_active =
-        (G_speed_ramp_elapsed_ms < LINE_FOLLOWER_SPEED_RAMP_MS);
-    if (speed_ramp_active) {
-        G_speed_ramp_elapsed_ms += LINE_FOLLOWER_SERVICE_PERIOD_MS;
-        if (G_speed_ramp_elapsed_ms > LINE_FOLLOWER_SPEED_RAMP_MS) {
-            G_speed_ramp_elapsed_ms = LINE_FOLLOWER_SPEED_RAMP_MS;
-        }
-        ramp_permille =
-            ((int32_t)G_speed_ramp_elapsed_ms * 1000) /
-            (int32_t)LINE_FOLLOWER_SPEED_RAMP_MS;
-        ramp_squared = ramp_permille * ramp_permille;
-        /* Cubic smoothstep: 3u^2 - 2u^3. Speed and acceleration start
-         * continuously, avoiding the acceleration step of a linear ramp. */
-        smooth_permille = ((3 * ramp_squared) / 1000) -
-            ((2 * ramp_squared * ramp_permille) / 1000000);
-        commanded_base_speed = (int16_t)
-            (((int32_t)base_speed * smooth_permille) / 1000);
-        speed_ramp_active =
-            (G_speed_ramp_elapsed_ms < LINE_FOLLOWER_SPEED_RAMP_MS);
-    } else {
-        commanded_base_speed = base_speed;
-    }
+    /* 赛时模式：无速度缓增，发车即全速。 */
+    commanded_base_speed = base_speed;
 
-    /* Finish detection starts after the soft-start ramp. */
-    if ((G_state == LINE_FOLLOWER_FOLLOWING) && !speed_ramp_active) {
-        if (data.active_count >= (uint8_t)finish_active) {
+    /* STARTUP 阶段提前返回，此处仅 FOLLOWING 期间累计（FINISHED 后由
+     * 入口状态检查拦截），因此比赛计时与发车时长一致。 */
+    G_race_elapsed_ms += LINE_FOLLOWER_SERVICE_PERIOD_MS;
+
+    /* 终点检测仅在发车武装延迟后启用，避免起点横线立即误触。 */
+    if (G_state == LINE_FOLLOWER_FOLLOWING) {
+        if (G_race_elapsed_ms < LINE_FOLLOWER_FINISH_ARM_MS) {
+            G_finish_hold_ms = 0U;
+        } else if (data.active_count >= (uint8_t)finish_active) {
             G_finish_hold_ms += LINE_FOLLOWER_SERVICE_PERIOD_MS;
             if (G_finish_hold_ms >= (uint32_t)finish_hold_ms) {
                 (void)BSP_Motor_Brake(BSP_MOTOR_A);
@@ -181,18 +160,12 @@ int LineFollower_Service(void)
 
         p_term = ((int32_t)spd_kp * steer_cmd) / 1000;
 
-        /* Do not wind up the speed integral while the soft-start ramp
-         * intentionally limits available traction and steering authority. */
-        if (speed_ramp_active) {
-            G_steer_integral = 0;
-        } else {
-            G_steer_integral += steer_cmd;
-            if (G_steer_integral > LINE_FOLLOWER_INTEGRAL_MAX) {
-                G_steer_integral = LINE_FOLLOWER_INTEGRAL_MAX;
-            }
-            if (G_steer_integral < -LINE_FOLLOWER_INTEGRAL_MAX) {
-                G_steer_integral = -LINE_FOLLOWER_INTEGRAL_MAX;
-            }
+        G_steer_integral += steer_cmd;
+        if (G_steer_integral > LINE_FOLLOWER_INTEGRAL_MAX) {
+            G_steer_integral = LINE_FOLLOWER_INTEGRAL_MAX;
+        }
+        if (G_steer_integral < -LINE_FOLLOWER_INTEGRAL_MAX) {
+            G_steer_integral = -LINE_FOLLOWER_INTEGRAL_MAX;
         }
         i_term = ((int32_t)spd_ki * G_steer_integral) / 1000;
 
@@ -240,5 +213,13 @@ int LineFollower_GetState(LineFollower_State_t *state)
 {
     if (state == NULL) return ERR_PARAM;
     *state = G_state;
+    return ERR_OK;
+}
+
+int LineFollower_GetRaceTimer(uint32_t *elapsed_ms)
+{
+    if (elapsed_ms == NULL) return ERR_PARAM;
+    if (!G_initialized) return ERR_NOT_INIT;
+    *elapsed_ms = G_race_elapsed_ms;
     return ERR_OK;
 }

@@ -15,6 +15,7 @@
 #ifndef OLED_H
 #define OLED_H
 
+#include <stdbool.h>
 #include <stdint.h>
 
 #define OLED_LINE_CHANNEL_COUNT  8U
@@ -121,6 +122,17 @@ int Oled_ShowSensorData(const Oled_SensorData_t *data);
  * @retval  ERR_BUSY: previous refresh still active
  */
 int Oled_ShowMenu(const char *lines[8]);
+
+/**
+ * @brief   Render the Q1 race count-up timer with a large (2x) time readout.
+ * @param   elapsed_ms: race time since launch; frozen by LineFollower at finish
+ * @param   finished: true after the car reaches the finish line
+ * @retval  ERR_OK: frame accepted (elapsed_ms above 99:59 clamps to 99:59)
+ * @retval  ERR_PARAM: internal formatting failure
+ * @retval  ERR_NOT_INIT: module was not initialized
+ * @retval  ERR_BUSY: previous refresh still active
+ */
+int Oled_ShowRaceTimer(uint32_t elapsed_ms, bool finished);
 
 int Oled_Service(void);
 
